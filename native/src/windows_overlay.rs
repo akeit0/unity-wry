@@ -17,12 +17,12 @@ use windows_sys::{
         UI::{
             Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetActiveWindow, SetFocus},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_OWNER, GWL_EXSTYLE,
-                GWLP_HWNDPARENT, GetAncestor, GetWindow, GetWindowLongPtrW, IsChild, IsWindow,
-                LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-                WS_EX_TRANSPARENT, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV, GW_OWNER,
+                GWL_EXSTYLE, GWLP_HWNDPARENT, GetAncestor, GetWindow, GetWindowLongPtrW, IsChild,
+                IsWindow, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+                SWP_NOOWNERZORDER, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_LAYERED,
+                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -33,8 +33,13 @@ use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
 };
 
+#[path = "windows_overlay/host_motion.rs"]
+mod host_motion;
+use host_motion::HostMotion;
+
 pub(crate) struct Overlay {
     window: HWND,
+    motion: HostMotion,
     pane: Cell<HWND>,
     visible: Cell<bool>,
     display_scale: Cell<f64>,
@@ -90,6 +95,7 @@ impl Overlay {
         }
         Ok(Self {
             window,
+            motion: HostMotion::new(window),
             pane: Cell::new(null_mut()),
             visible: Cell::new(true),
             display_scale: Cell::new(1.0),
@@ -143,25 +149,38 @@ impl Overlay {
             return Err("Invalid window overlay bounds or scale".into());
         }
         unsafe {
-            if GetWindow(self.window, GW_OWNER) != root {
+            let owner_changed = GetWindow(self.window, GW_OWNER) != root;
+            if owner_changed {
                 SetWindowLongPtrW(self.window, GWLP_HWNDPARENT, root as isize);
                 if GetWindow(self.window, GW_OWNER) != root {
                     return Err("Could not associate the WebView with the host window".into());
                 }
             }
+            // On docking, place the overlay immediately above its new host in the window stack.
+            let above_host = if owner_changed {
+                GetWindow(root, GW_HWNDPREV)
+            } else {
+                null_mut()
+            };
+            let order = if owner_changed && above_host != self.window {
+                SWP_NOOWNERZORDER
+            } else {
+                SWP_NOZORDER
+            };
             if SetWindowPos(
                 self.window,
-                null_mut(),
+                above_host,
                 clip.x as i32,
                 clip.y as i32,
                 clip.width as i32,
                 clip.height as i32,
-                SWP_NOACTIVATE | SWP_NOZORDER,
+                SWP_NOACTIVATE | order,
             ) == 0
             {
                 return Err(std::io::Error::last_os_error().to_string());
             }
         }
+        self.motion.track(root, clip.x as i32, clip.y as i32);
         if self.display_scale.get() != placement.scale {
             view.zoom(self.page_zoom.get() * placement.scale)
                 .map_err(|error| error.to_string())?;
@@ -254,9 +273,14 @@ impl Overlay {
     }
 
     pub(crate) fn hide(&self) {
+        self.motion.stop();
         self.focus_parent();
         self.pane.set(null_mut());
-        unsafe { ShowWindow(self.window, SW_HIDE) };
+        unsafe {
+            ShowWindow(self.window, SW_HIDE);
+            // Unity may destroy a floating host while moving its tab into another pane.
+            SetWindowLongPtrW(self.window, GWLP_HWNDPARENT, 0);
+        }
     }
 
     pub(crate) fn set_visible(&self, visible: bool, view: &WebView) -> Result<(), String> {
@@ -307,6 +331,7 @@ fn set_ex_style(window: HWND, layered: bool, transparent: bool) -> Result<(), St
 
 impl Drop for Overlay {
     fn drop(&mut self) {
+        self.motion.stop();
         self.tracker.get_mut().take();
         unsafe { DestroyWindow(self.window) };
     }
