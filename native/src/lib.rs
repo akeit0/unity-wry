@@ -153,6 +153,7 @@ pub struct Handle {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OverlayRect {
     x: f64,
     y: f64,
@@ -161,6 +162,7 @@ pub(crate) struct OverlayRect {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct OverlayPlacement {
     // AppKit uses screen points and locates the host window by pane containment.
     // Win32 uses screen pixels and receives the host pane HWND in parent.

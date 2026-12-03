@@ -77,7 +77,10 @@ namespace UnityWry.Editor
                 }
                 return;
             }
+#if UNITY_EDITOR_WIN
             if (_placed is { } current && current.Matches(in next)) return;
+#endif
+            // On macOS, Unity can reorder the native views while their geometry stays the same.
             var result = _browser.PlaceOverlay(next);
             if (result == NativeMethods.OverlayPlacementResult.Placed)
             {
