@@ -1,0 +1,6 @@
+{
+    "name": "UnityWry.Tests",
+    "references": ["UnityWry", "UnityWry.Editor"],
+    "optionalUnityReferences": ["TestAssemblies"],
+    "includePlatforms": ["Editor"]
+}

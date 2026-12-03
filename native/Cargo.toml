@@ -1,0 +1,56 @@
+[package]
+name = "unity_wry"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "WRY system webview plugin for Unity desktop players"
+license = "0BSD"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "wry_preview"
+required-features = ["texture-host"]
+
+[features]
+texture-host = [
+    "dep:tao", "dep:windows", "dep:libc",
+    "objc2-app-kit/NSPopover", "objc2-app-kit/NSColorPanel", "objc2-app-kit/NSPanel",
+    "objc2-app-kit/NSEvent", "objc2-app-kit/NSGraphics",
+    "objc2-app-kit/NSGraphicsContext",
+    "objc2-app-kit/NSScreen", "objc2-app-kit/NSRunningApplication", "objc2-app-kit/NSWorkspace", "objc2-app-kit/libc",
+    "objc2-web-kit/WKContentWorld", "objc2-web-kit/WKScriptMessage", "objc2-web-kit/WKScriptMessageHandler",
+    "objc2-web-kit/WKUserScript", "objc2-web-kit/WKUserContentController",
+    "objc2-web-kit/WKWebsiteDataStore", "objc2-foundation/NSUUID", "objc2-foundation/NSNotification", "objc2-web-kit/WKWebViewConfiguration",
+]
+
+[dependencies]
+wry = { version = "0.58.2", features = ["devtools"] }
+raw-window-handle = "0.6"
+url = "2"
+urlencoding = "2.1"
+uuid = { version = "1", default-features = false, features = ["v4", "v5"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.23"
+tao = { version = "0.38", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39.1"
+windows-core = "0.62"
+windows = { version = "0.62", optional = true, features = [
+    "Graphics_Capture", "Graphics_DirectX_Direct3D11", "Win32_Foundation",
+    "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Memory", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi",
+] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { version = "0.2", optional = true }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSApplication", "NSResponder", "NSView", "NSWindow", "NSEvent", "NSMenu", "NSMenuItem", "NSAlert", "NSButton", "NSControl", "NSTextField", "block2"] }
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSSet", "NSHTTPCookie", "NSURL", "NSURLRequest", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSKeyValueObserving", "NSString", "NSURLResponse"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKContentWorld", "WKHTTPCookieStore", "WKWebsiteDataRecord", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWebView", "WKSnapshotConfiguration", "WKNavigation", "WKNavigationAction", "WKNavigationResponse", "WKNavigationDelegate", "WKFrameInfo", "WKBackForwardList", "WKBackForwardListItem", "WKUIDelegate"] }

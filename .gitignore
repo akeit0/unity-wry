@@ -1,0 +1,30 @@
+# Rust
+/native/target/
+/UnityWRY/Packages/com.akeit0.unitywry/Tools~/macOS/wry_preview
+/UnityWRY/Packages/com.akeit0.unitywry/Tools~/Windows/wry_preview.exe
+
+# Unity (regenerated)
+/UnityWRY/[Ll]ibrary/
+/UnityWRY/[Tt]emp/
+/UnityWRY/[Oo]bj/
+/UnityWRY/[Ll]ogs/
+/UnityWRY/[Uu]ser[Ss]ettings/
+/UnityWRY/[Bb]uild/
+/UnityWRY/[Bb]uilds/
+/UnityWRY/MemoryCaptures/
+/UnityWRY/*.csproj
+/UnityWRY/*.sln
+/UnityWRY/*.slnx
+/UnityWRY/.vs/
+/UnityWRY/.idea/
+/UnityWRY/.vscode/
+
+# WebView2 profiles created next to test executables
+*.WebView2/
+
+.DS_Store
+Thumbs.db
+
+# Standalone .NET build products
+/dotnet/**/bin/
+/dotnet/**/obj/

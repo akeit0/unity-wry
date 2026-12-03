@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <Version>0.1.0</Version>
+    <Description>Embed the system browser in a host-owned window on macOS or Windows x64.</Description>
+    <PackageLicenseExpression>0BSD</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageRoot>$(MSBuildThisFileDirectory)../../UnityWRY/Packages/com.akeit0.unitywry</PackageRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <None Include="$(PackageRoot)/ThirdPartyNotices.txt" Link="ThirdPartyNotices.txt"
+          Pack="true" PackagePath="contentFiles/any/any/" PackageCopyToOutput="true"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="$(PackageRoot)/Runtime/Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+    <None Include="$(PackageRoot)/Plugins/libunity_wry.dylib" Link="libunity_wry.dylib" Pack="true" PackagePath="runtimes/osx/native/"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PackageRoot)/Plugins/x86_64/unity_wry.dll" Link="unity_wry.dll" Pack="true" PackagePath="runtimes/win-x64/native/"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

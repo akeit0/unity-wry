@@ -1,0 +1,10 @@
+{
+    "name": "UnityWry",
+    "rootNamespace": "UnityWry",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "autoReferenced": true,
+    "noEngineReferences": false
+}

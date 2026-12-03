@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Choose an account</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #faf9f5; color: #262923; font: 16px/1.45 "Helvetica Neue", Arial, sans-serif }
+  main { width: min(100% - 32px, 560px); margin: clamp(32px, 10vh, 100px) auto }
+  h1 { margin: 0 0 4px; font: 500 clamp(32px, 6vw, 48px)/1.15 Georgia, serif }
+  p { margin: 0 0 24px; color: #53584f }
+  article { display: grid; grid-template-columns: 48px 1fr auto; gap: 0 16px; align-items: center; padding: 20px 0; border-top: 1px solid #cecec5 }
+  h2 { font-size: 18px; margin: 0 }
+  .avatar { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 8px; background: #315945; color: white; font-weight: bold }
+  #otis .avatar { background: #88452e }
+  a { color: #335543; text-underline-offset: 3px }
+  .choose { padding: 7px 14px; border-radius: 5px; background: #272e28; color: white; text-decoration: none }
+  a:hover { text-decoration: underline }
+  .detail { display: none }
+  .profile .detail { display: block; margin-top: 20px }
+  .profile .browse { display: none }
+</style>
+<main>
+  <h1>Choose an account</h1>
+  <p class="browse">Select a profile to use in the Unity toolbar.</p>
+  <article id="fern">
+    <span class="avatar" aria-hidden="true">FL</span>
+    <div><h2>Fern Lane</h2><a class="browse" href="/profile/fern">View profile</a></div>
+    <a class="choose" href="/account/return?profile=fern" aria-label="Select Fern Lane">Select</a>
+  </article>
+  <article id="otis">
+    <span class="avatar" aria-hidden="true">OR</span>
+    <div><h2>Otis Reed</h2><a class="browse" href="/profile/otis">View profile</a></div>
+    <a class="choose" href="/account/return?profile=otis" aria-label="Select Otis Reed">Select</a>
+  </article>
+  <p class="detail" id="bio"></p>
+  <a class="detail" href="/">All accounts</a>
+</main>
+<script>
+  const bios = { "/profile/fern": ["fern", "Fern illustrates field guides and keeps a sketchbook of coastal plants."],
+                 "/profile/otis": ["otis", "Otis records birdsong and documents the trails around his hometown."] };
+  const profile = bios[location.pathname];
+  if (profile) {
+    document.body.classList.add("profile");
+    for (const card of document.querySelectorAll("article"))
+      if (card.id !== profile[0]) card.remove();
+    document.title = document.querySelector("h2").textContent;
+    document.querySelector("h1").textContent = "Account profile";
+    document.querySelector("#bio").textContent = profile[1];
+  }
+</script>
+</html>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drop Lab · UnityWRY</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="panel" aria-label="Drop lab controls">
+    <header>
+      <h1>Drop Lab</h1>
+      <p>Click the floor to drop a body there. Click a body to bounce it. With the scene focused, press <kbd>Space</kbd> to drop a batch.</p>
+    </header>
+
+    <form id="batch">
+      <h2>Drop settings</h2>
+      <label>Batch name<input type="text" id="label" value="Sample" maxlength="32" required autocomplete="off"></label>
+      <div class="fields">
+        <label>Shape<select id="shape"><option value="sphere">Sphere</option><option value="cube">Cube</option><option value="capsule">Capsule</option></select></label>
+        <label>Quantity<input type="number" id="count" min="1" max="50" value="3" required></label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" id="spawn">Drop batch</button>
+        <button type="button" id="clear">Clear bodies</button>
+      </div>
+    </form>
+
+    <section aria-labelledby="core-title">
+      <h2 id="core-title">Core</h2>
+      <div class="core-switches">
+        <label class="toggle"><input type="checkbox" id="spin" checked> Spin</label>
+        <label class="color">Tint <input type="color" id="custom-color" value="#4aa8ff"></label>
+      </div>
+      <label class="slider" for="speed"><span>Speed <output for="speed" id="speed-value">45°/s</output></span></label>
+      <input type="range" id="speed" min="-360" max="360" step="5" value="45">
+    </section>
+
+    <section aria-label="Scene telemetry">
+      <h2>Scene</h2>
+      <div class="stats">
+        <div><span id="bodies">0</span><small>bodies</small></div>
+        <div><span id="angle">0°</span><small>rotation</small></div>
+        <div><span id="fps">–</span><small>fps</small></div>
+      </div>
+      <h3>Activity</h3>
+      <ol id="log" aria-live="polite"></ol>
+    </section>
+    <footer id="runtime">Connecting to Unity…</footer>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

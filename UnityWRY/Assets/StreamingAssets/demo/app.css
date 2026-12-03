@@ -1,0 +1,51 @@
+:root {
+  color-scheme: dark;
+  font: 14px/1.4 system-ui, sans-serif;
+  color: #eaf2f4;
+  background: transparent;
+  --accent: #85e2c1;
+  --muted: #adc0c2;
+  --line: #34484c;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; }
+.panel {
+  height: 100%; overflow: auto; overscroll-behavior: contain;
+  padding: clamp(12px, 5vw, 24px);
+  border: 1px solid var(--line); border-radius: 14px;
+  background: rgba(18, 31, 35, .5);
+}
+h1 { margin: 0; font-size: 28px; letter-spacing: -.04em; }
+header p, footer { color: var(--muted); font-size: 12px; }
+header p { margin: 6px 0 0; }
+kbd { font: inherit; font-weight: 600; color: #fff; }
+section, form, footer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+h2, h3 { margin: 0 0 8px; font-weight: 600; }
+h2 { font-size: 16px; }
+h3 { font-size: 13px; margin-top: 12px; }
+label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+input, select, button { font: inherit; color: inherit; }
+input[type=text], input[type=number], select, button {
+  min-width: 0; padding: 7px 9px; border-radius: 6px;
+  background: #23363b; border: 1px solid #50666a; color: #fff;
+}
+input[type=text], input[type=number], select { width: 100%; }
+.fields { display: grid; grid-template-columns: 3fr 2fr; gap: 8px; margin: 8px 0 12px; }
+.actions, .core-switches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { cursor: pointer; }
+button.primary { background: var(--accent); color: #0c2d23; border-color: transparent; font-weight: 650; }
+button:hover { filter: brightness(1.12); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.core-switches { justify-content: space-between; }
+.toggle, .color { display: inline-flex; align-items: center; gap: 6px; }
+input[type=color] { padding: 0; width: 32px; height: 26px; border: none; background: transparent; }
+input[type=checkbox], input[type=range] { accent-color: var(--accent); }
+input[type=range] { width: 100%; margin: 4px 0 0; }
+.slider span { display: flex; justify-content: space-between; margin-top: 8px; }
+output, .stats span { color: #fff; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.stats div { display: grid; background: #223439; border-radius: 6px; padding: 6px; }
+.stats span { font-size: 19px; }
+.stats small, #log { color: var(--muted); font-size: 12px; }
+#log { padding: 0; margin: 0; list-style: none; overflow: auto; max-height: 8em; }
+#log li { padding: 3px 0; overflow-wrap: anywhere; }

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Range Marker</title>
+  <style>
+    :root { color-scheme: dark; font: 14px/1.4 Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body {
+      --tint: #57d7ad;
+      margin: 0; padding: 12px; display: grid; gap: 16px;
+      grid-template-columns: minmax(68px, 112px) minmax(0, 1fr);
+      align-items: center; min-height: 100vh; color: #edf3f4; background: #20272b;
+    }
+    .plot {
+      display: grid; place-items: center; aspect-ratio: 1;
+      border: 1px solid #455157; border-radius: 6px;
+      background: radial-gradient(#58656b 1px, transparent 1px) center / 10px 10px, #192023;
+    }
+    .ring {
+      width: var(--diameter, 30%); aspect-ratio: 1; border: 1px solid var(--tint); border-radius: 50%;
+      background: color-mix(in srgb, var(--tint) 16%, transparent);
+    }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    output { color: #bdcbcf; font-variant-numeric: tabular-nums; }
+    input[type=range] { accent-color: var(--tint); width: 100%; margin: 8px 0 16px; }
+    input[type=color] { width: 44px; height: 28px; padding: 2px; cursor: pointer; }
+    @media (max-width: 270px) { body { grid-template-columns: 1fr; } .plot { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="plot" aria-hidden="true"><div class="ring"></div></div>
+  <fieldset disabled aria-label="Range marker settings">
+    <div class="row">
+      <label for="radius">Radius</label>
+      <output id="readout" for="radius"></output>
+    </div>
+    <input type="range" id="radius" step="0.1">
+    <div class="row">
+      <label for="tint">Gizmo color</label>
+      <input type="color" id="tint">
+    </div>
+  </fieldset>
+  <script>
+    const radius = document.querySelector('#radius');
+    const tint = document.querySelector('#tint');
+    const readout = document.querySelector('#readout');
+
+    function draw() {
+      readout.value = radius.valueAsNumber.toFixed(1) + ' units';
+      document.body.style.setProperty('--diameter', (radius.valueAsNumber / Number(radius.max) * 96) + '%');
+      document.body.style.setProperty('--tint', tint.value);
+    }
+
+    unity.on('marker', state => {
+      radius.min = state.minRadius.toFixed(1);
+      radius.max = state.maxRadius;
+      radius.value = state.radius;
+      tint.value = state.tint;
+      document.querySelector('fieldset').disabled = false;
+      draw();
+    });
+    // Preview continuously in HTML and commit each completed gesture to Unity's Undo history.
+    radius.addEventListener('input', draw);
+    tint.addEventListener('input', draw);
+    radius.addEventListener('change', () => unity.send('radius', radius.valueAsNumber));
+    tint.addEventListener('change', () => unity.send('tint', tint.value));
+    unity.send('ready');
+  </script>
+</body>
+</html>

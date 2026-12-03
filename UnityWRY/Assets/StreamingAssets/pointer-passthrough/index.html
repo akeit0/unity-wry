@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pointer passthrough demo</title>
+  <style>
+    :root { color-scheme: dark; color: #e9f4f9; background: transparent; font: 15px/1.45 system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; overflow: hidden; }
+    .hud {
+      position: absolute; inset: 27% 44% 32% 4.5%; border: 1px dashed #89d9c8;
+      border-radius: .6rem; color: #b9f5e4; user-select: none; touch-action: none; cursor: grab;
+      font-size: clamp(11px, 1.55vw, 18px);
+      background: repeating-linear-gradient(135deg, #84d9c116 0 2px, transparent 2px 14px);
+    }
+    .hud:active { cursor: grabbing; }
+    .line { display: flex; justify-content: space-between; gap: .3em; margin: 0; padding: .35em .55em; }
+    .status { position: absolute; inset: auto 0 0; color: #e6f5f2; background: #122a37; }
+    .panel {
+      position: absolute; inset: 5% 3.5% 8% 60%; overflow: auto; padding: clamp(12px, 2.3vw, 32px);
+      background: #192f3e;
+    }
+    h1 { margin: 0 0 .5em; font-size: clamp(20px, 2.8vw, 34px); line-height: 1.12; }
+    p { margin: 0 0 1em; color: #c2d5df; }
+    .owner { border-block: 1px solid #496375; padding: .65em 0; }
+    output { color: #8de6ce; font-weight: 700; }
+    fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+    label { display: block; margin-bottom: .35em; font-weight: 600; }
+    input, button { width: 100%; padding: .58em .7em; font: inherit; border-radius: .4em; }
+    input { margin-bottom: .75em; color: inherit; border: 1px solid #638091; background: #0d2431; }
+    input[type="range"] { padding: 0; accent-color: #8de6ce; cursor: ew-resize; }
+    button { margin-bottom: .5em; border: 1px solid #638091; color: inherit; background: #294a5d; cursor: pointer; }
+    button:hover:not(:disabled) { background: #395e72; }
+    :disabled { opacity: .65; cursor: default; }
+    :focus-visible { outline: 2px solid #8de6ce; outline-offset: 2px; }
+    kbd { font: inherit; font-weight: 700; }
+    .dial {
+      position: absolute; left: 41%; top: 58%; width: clamp(96px, 17vmin, 180px); aspect-ratio: 1;
+      margin: 0; padding: 0; border-radius: 50%; border: 2px solid #8de6ce; color: #e9f4f9;
+      background: radial-gradient(circle, #2b5b6ccc 0 58%, #1a3a48cc 59%); font-weight: 700;
+    }
+    .dial span { display: block; font-size: 1.6em; }
+  </style>
+</head>
+<body>
+  <section class="hud" aria-label="Browser HUD over the Unity cube">
+    <p class="line"><strong>Browser HUD</strong><span id="pass-mode">Partial Pass</span></p>
+    <p class="line status" aria-live="polite">
+      <span id="unity-input">Waiting for input</span><span id="unity-count">0</span>
+    </p>
+  </section>
+  <button id="web-dial" class="dial" type="button" data-unity-hit="circle">Dial<span id="dial-count">0</span></button>
+  <section class="panel" id="web-panel" aria-label="Interactive browser controls" data-unity-hit>
+    <h1>Web controls</h1>
+    <p id="mode-detail">Scene gestures go to Unity. Press <kbd>Esc</kbd> to return the keyboard to Unity.</p>
+    <p class="owner">Keyboard owner <output id="keyboard-owner">Unity</output></p>
+    <fieldset id="web-controls">
+      <label for="web-input">Web input</label>
+      <input id="web-input" type="text" autocomplete="off">
+      <label for="web-slider">Web slider <output id="web-slider-value">50</output></label>
+      <input id="web-slider" type="range" min="0" max="100" value="50">
+      <button id="focus-input" type="button">Focus web input</button>
+      <button id="web-target" type="button">Web target <span id="web-count">0</span></button>
+      <button id="return-focus" type="button">Return focus to Unity</button>
+    </fieldset>
+  </section>
+  <script>
+    const panel = document.querySelector('#web-panel');
+    const controls = document.querySelector('#web-controls');
+    const field = document.querySelector('#web-input');
+    const slider = document.querySelector('#web-slider');
+    const sliderValue = document.querySelector('#web-slider-value');
+    const count = document.querySelector('#web-count');
+    const dial = document.querySelector('#web-dial');
+    const detail = document.querySelector('#mode-detail');
+    const modeDetails = {
+      partial: detail.innerHTML,
+      regions: 'Only the panel and the round dial take the pointer. Elsewhere, including the corners ' +
+        'around the dial, Unity receives real mouse input.',
+      all: 'The whole view passes pointer input to Unity.'
+    };
+    const modeNames = { partial: 'Partial Pass', regions: 'Hit Regions', all: 'All Pass' };
+    let mode = 'partial';
+    let clicks = 0;
+    let dialClicks = 0;
+    let scenePointer = null;
+
+    document.querySelector('#focus-input').addEventListener('click', () => unity.send('requestWebFocus'));
+    document.querySelector('#web-target').addEventListener('click', () => count.textContent = ++clicks);
+    const returnFocus = () => unity.send('releaseFocus');
+    document.querySelector('#return-focus').addEventListener('click', returnFocus);
+    slider.addEventListener('input', () => sliderValue.value = slider.value);
+    dial.addEventListener('click', () => document.querySelector('#dial-count').textContent = ++dialClicks);
+
+    // Hit regions: rectangles, normalized to the view with a top-left origin, where the page takes the
+    // pointer. Elements marked data-unity-hit contribute their box, or a circle for data-unity-hit="circle".
+    function hitRegions() {
+      const width = innerWidth, height = innerHeight, regions = [];
+      const add = (left, top, w, h) => regions.push({ x: left / width, y: top / height, width: w / width, height: h / height });
+      for (const element of document.querySelectorAll('[data-unity-hit]')) {
+        const box = element.getBoundingClientRect();
+        if (element.dataset.unityHit !== 'circle') {
+          add(box.left, box.top, box.width, box.height);
+          continue;
+        }
+        // Approximate the circle with horizontal strips. More strips follow the edge more closely.
+        const strips = 24, radius = box.width / 2, centerX = box.left + radius, centerY = box.top + box.height / 2;
+        for (let i = 0; i < strips; i++) {
+          const top = box.top + box.height * i / strips, stripHeight = box.height / strips;
+          const dy = top + stripHeight / 2 - centerY;
+          const half = Math.sqrt(Math.max(0, radius * radius - dy * dy));
+          add(centerX - half, top, half * 2, stripHeight);
+        }
+      }
+      return regions;
+    }
+    const reportHitRegions = () => unity.send('hitRegions', { regions: hitRegions() });
+    new ResizeObserver(reportHitRegions).observe(document.documentElement);
+
+    function sendScenePointer(phase, event) {
+      unity.send('scenePointer', {
+        phase,
+        x: event.clientX / window.innerWidth,
+        y: event.clientY / window.innerHeight
+      });
+    }
+
+    function endScenePointer(phase, event) {
+      if (event.pointerId !== scenePointer) return;
+      scenePointer = null;
+      sendScenePointer(phase, event);
+    }
+
+    document.addEventListener('pointerdown', event => {
+      if (mode !== 'partial' || scenePointer !== null || !event.isPrimary ||
+          event.button !== 0 || panel.contains(event.target) || dial.contains(event.target)) return;
+      event.preventDefault();
+      document.body.setPointerCapture(event.pointerId);
+      scenePointer = event.pointerId;
+      sendScenePointer('down', event);
+    });
+    document.addEventListener('pointermove', event => {
+      if (event.pointerId === scenePointer) sendScenePointer('move', event);
+    });
+    document.addEventListener('pointerup', event => endScenePointer('up', event));
+    document.addEventListener('pointercancel', event => endScenePointer('cancel', event));
+    document.addEventListener('lostpointercapture', event => endScenePointer('cancel', event));
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || event.isComposing || event.repeat) return;
+      event.preventDefault();
+      returnFocus();
+    });
+
+    unity.on('focusField', () => field.focus({ preventScroll: true }));
+    unity.on('sceneStatus', state => {
+      document.querySelector('#keyboard-owner').textContent = state.keyboardOwner;
+      document.querySelector('#unity-input').textContent = state.lastUnityInput;
+      document.querySelector('#unity-count').textContent = state.unityCount;
+      document.querySelector('#pass-mode').textContent = modeNames[state.mode];
+      if (mode === state.mode) return;
+      mode = state.mode;
+      detail.innerHTML = modeDetails[mode];
+      controls.disabled = dial.disabled = mode === 'all';
+      // Only Partial Pass forwards scene gestures from the page.
+      const captured = scenePointer;
+      scenePointer = null;
+      if (captured !== null && document.body.hasPointerCapture(captured))
+        document.body.releasePointerCapture(captured);
+    });
+  </script>
+</body>
+</html>

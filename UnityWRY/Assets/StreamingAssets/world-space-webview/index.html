@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Terrain builder</title>
+  <link rel="stylesheet" href="terrain.css">
+  <script src="terrain.js" defer></script>
+</head>
+<body>
+  <h1>Terrain builder</h1>
+  <p>Build a landscape on the table, then click its slopes to drop a ball.</p>
+  <form id="builder">
+    <div class="editor">
+      <canvas id="map" width="240" height="240" aria-label="Elevation map. Click to move the landform."></canvas>
+      <fieldset id="settings">
+        <legend>Landform</legend>
+        <label><input name="shape" type="radio" value="peak" checked> Mountain</label>
+        <label><input name="shape" type="radio" value="crater"> Crater</label>
+        <h2>Elevation samples</h2>
+        <label><input name="size" type="radio" value="513"> Draft · 0.5 MiB</label>
+        <label><input name="size" type="radio" value="4097" checked> Detailed · 32 MiB</label>
+        <small>Click the map to move the landform.</small>
+      </fieldset>
+    </div>
+    <footer>
+      <span id="status" role="status"></span>
+      <button id="build">Build in Unity</button>
+    </footer>
+  </form>
+</body>
+</html>
