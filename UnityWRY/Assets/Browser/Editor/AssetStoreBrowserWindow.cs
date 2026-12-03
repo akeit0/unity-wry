@@ -17,6 +17,9 @@ namespace UnityWryDemo.Editor
         private const string MyAssetsMenu = "Window/Package Management/My Assets";
         private const string AssetLinkPrefix = "com.unity3d.kharma:content/";
         private const string LastStorePageKey = "UnityWry.AssetStoreBrowserWindow.LastStorePage";
+        private const string ZoomPercentKey = "UnityWry.AssetStoreBrowserWindow.ZoomPercent";
+        private const int DefaultZoomPercent = 100;
+        private static readonly int[] ZoomLevels = { 50, 67, 80, 90, 100, 110, 125, 150, 175, 200 };
 
         private VisualElement? _content;
         private WryPreviewElement? _page;
@@ -66,6 +69,23 @@ namespace UnityWryDemo.Editor
                 { text = "Package Manager", tooltip = "Open My Assets in Unity's Package Manager" });
             toolbar.Add(new ToolbarButton(() => Application.OpenURL(StoreUrl))
                 { text = "Open in Browser", tooltip = "Open the Asset Store in your system browser" });
+
+            int zoomPercent = EditorPrefs.GetInt(ZoomPercentKey, DefaultZoomPercent);
+            if (Array.IndexOf(ZoomLevels, zoomPercent) < 0) zoomPercent = DefaultZoomPercent;
+            var zoom = new ToolbarMenu { name = "webview-zoom", text = $"{zoomPercent}%", tooltip = "WebView zoom" };
+            foreach (int percent in ZoomLevels)
+            {
+                string label = $"{percent}%";
+                zoom.menu.AppendAction(label, _ =>
+                {
+                    if (page.IsOpen && !page.SetZoom(percent / 100f)) return;
+                    zoomPercent = percent;
+                    zoom.text = label;
+                    EditorPrefs.SetInt(ZoomPercentKey, percent);
+                }, _ => percent == zoomPercent ? DropdownMenuAction.Status.Checked : DropdownMenuAction.Status.Normal);
+            }
+            toolbar.Add(zoom);
+            page.LoadStarted += _ => page.SetZoom(zoomPercent / 100f);
 
             // The website handles Unity ID. Follow ordinary new-window links in this view
             // so redirects keep using the same browser profile.
