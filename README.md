@@ -24,7 +24,7 @@ The package includes native plugins for the Editor and standalone players on Win
 In Package Manager, choose **Install package from Git URL** and enter:
 
 ```text
-https://github.com/akeit0/unity-wry.git?path=/UnityWRY/Packages/com.akeit0.unitywry#v0.1.0
+https://github.com/akeit0/unity-wry.git?path=/UnityWRY/Packages/com.akeit0.unitywry#v0.1.1
 ```
 
 For a local checkout, choose **Install package from disk** and select

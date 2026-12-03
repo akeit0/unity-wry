@@ -108,7 +108,12 @@ namespace UnityWry.Editor.Pipeline
 
         private static IEnumerable<(string id, string kind, string name, IWebView browser)> OpenViews()
         {
-            foreach (var component in UnityEngine.Object.FindObjectsByType<WebView>(FindObjectsSortMode.None))
+#if UNITY_6000_4_OR_NEWER
+            var components = UnityEngine.Object.FindObjectsByType<WebView>();
+#else
+            var components = UnityEngine.Object.FindObjectsByType<WebView>(FindObjectsSortMode.None);
+#endif
+            foreach (var component in components)
             {
                 if (component.IsOpen)
                     yield return (ViewId(component), "gameView", component.gameObject.name, component);
