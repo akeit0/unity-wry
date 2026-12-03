@@ -16,6 +16,8 @@ All notable changes to this package are documented here. The format follows
 - Windows WebView overlays follow their host during native window moves and stay attached when
   docking or undocking an Editor tab.
 - macOS Editor WebViews stay above Unity's native pane views when Unity reorders them.
+- The Web View Inspector groups configuration and separates Edit Mode preview controls from Play
+  Mode navigation. It shows page status and load errors inline.
 - Unity Pipeline's HTML commands use the active-object search overload on Unity 6.4 and later,
   resolving the deprecated sort-mode warning while retaining Unity 6.3 support.
 
