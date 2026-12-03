@@ -32,7 +32,7 @@ explanations and examples, see the [guide](guide.md).
 | --- | --- | --- |
 | [`WebView`](#webview) | Scene overlay component with layout and reopening | Opens in `Start` (or on `Open()`), polls itself, `Close()` releases it. |
 | [`WebViewSession`](#webviewsession) | A browser your code owns: overlay or standalone texture | Created by a factory, `Poll()` each update, `Dispose()` when done. |
-| [`WryPreviewElement`](#wrypreviewelement) | Live page in a UI Toolkit Inspector or Editor window | Opens when attached to a panel, releases on detach. |
+| [`WryPreviewElement`](#wrypreviewelement) | Live page in a UI Toolkit Inspector or Editor window | Opens on attachment. Releases on detach by default. |
 
 ### IWebView
 
@@ -169,8 +169,9 @@ implementing [`IWebView`](#iwebview).
 
 | Member | Description |
 | --- | --- |
+| `WryPreviewElement(bool keepAliveWhenDetached)` | Keeps the browser running with its overlay hidden when detached if `true`. Call `Close()` when the owner is done with it. |
 | `string Source` | URL, absolute path, `Assets/` path, or StreamingAssets-relative path. Setting it loads the page; clearing it closes it. UXML attribute. |
-| `WebViewOptions Options` | Creation settings, applied on the next attachment. |
+| `WebViewOptions Options` | Settings applied when the browser is created. |
 | `bool Transparent`, `string InitializationScript` | UXML shortcuts for the same `Options` settings. |
 | `bool UseNativeOverlay` | Use the native overlay in Editor windows. Inspectors always do. Default `true`. |
 | `string? LastError` | The last source resolution, startup, or host error. |
@@ -179,7 +180,8 @@ implementing [`IWebView`](#iwebview).
 | `bool Focus(bool focused)` | Browser keyboard focus. `Focus()` without an argument is UI Toolkit element focus. |
 | `Navigate(ReadOnlySpan<byte>)`, `LoadHtml(ReadOnlySpan<byte>)`, `Eval(ReadOnlySpan<byte>)` | UTF-8 overloads. |
 
-`Navigate` and `LoadHtml` on a detached element take effect on the next attachment.
+`Navigate` and `LoadHtml` on a detached element take effect on the next attachment if the browser
+is closed. With a retained browser, those calls apply immediately.
 
 ## Options and policies
 

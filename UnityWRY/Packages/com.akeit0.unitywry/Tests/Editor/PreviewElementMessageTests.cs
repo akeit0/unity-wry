@@ -245,6 +245,38 @@ namespace UnityWry.Tests
         }
 
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        public IEnumerator RetainedPreviewProcessesRequestsWhileDetachedAndSurvivesReattachment()
+        {
+            var page = new WryPreviewElement(keepAliveWhenDetached: true);
+            page.Options.Incognito = true;
+            page.LoadHtml("<title>Retained preview</title><script>window.counter = 0</script>");
+            try
+            {
+                Attach(page);
+                yield return WaitFor(() => page.IsOpen && !page.IsLoading, "initial page load");
+                ulong documentId = page.DocumentId;
+                page.RemoveFromHierarchy();
+                Assert.IsNull(page.panel);
+                Assert.IsTrue(page.IsOpen);
+
+                var detached = page.EvalAsync<int>("++window.counter");
+                yield return WaitFor(() => detached.IsCompleted, "detached evaluation");
+                Assert.AreEqual(1, detached.GetAwaiter().GetResult());
+
+                Attach(page);
+                var reattached = page.EvalAsync<int>("++window.counter");
+                yield return WaitFor(() => reattached.IsCompleted, "reattached evaluation");
+                Assert.AreEqual(2, reattached.GetAwaiter().GetResult());
+                Assert.AreEqual(documentId, page.DocumentId);
+
+                page.RemoveFromHierarchy();
+                page.Close();
+                Assert.IsFalse(page.IsOpen);
+            }
+            finally { page.Close(); }
+        }
+
+        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
         public IEnumerator DetachedNavigationSnapshotsHeadersOnlyForTheFirstLoad()
         {
             var page = new WryPreviewElement();

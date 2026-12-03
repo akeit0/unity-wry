@@ -12,7 +12,7 @@ namespace UnityWry.Editor
 {
     /// <summary>
     /// A live web page inside any UI Toolkit tree (Inspectors, EditorWindows).
-    /// Set its height and <see cref="Source"/>. The browser lives as long as the element is attached.
+    /// Set its height and <see cref="Source"/>. By default the browser closes on detachment.
     /// </summary>
     [UxmlElement]
     public sealed partial class WryPreviewElement : VisualElement, IWebView
@@ -20,6 +20,8 @@ namespace UnityWry.Editor
         private readonly Label _status;
         private readonly IVisualElementScheduledItem _poll;
         private readonly IVisualElementScheduledItem _openAfterAttach;
+        private readonly Action<WebViewEventKind, ReadOnlyMemory<char>> _receive;
+        private readonly bool _keepAliveWhenDetached;
         private Action? _pendingOpen;
         private IWebViewBackend? _browser;
         private WebViewDocument? _document;
@@ -42,7 +44,7 @@ namespace UnityWry.Editor
                 if (_source == address && IsOpen) return;
                 _source = address;
                 _html = null;
-                if (panel != null) ReloadSource();
+                if (panel != null || IsOpen) ReloadSource();
             }
         }
 
@@ -162,8 +164,14 @@ namespace UnityWry.Editor
         public bool CanGoBack => _document?.CanGoBack == true;
         public bool CanGoForward => _document?.CanGoForward == true;
 
-        public WryPreviewElement()
+        public WryPreviewElement() : this(keepAliveWhenDetached: false) { }
+
+        /// <summary>Creates a preview and optionally keeps its browser alive while detached.</summary>
+        /// <param name="keepAliveWhenDetached">Keep the page running with its overlay hidden.
+        /// The owner must call <see cref="Close"/> when it no longer needs the preview.</param>
+        public WryPreviewElement(bool keepAliveWhenDetached)
         {
+            _keepAliveWhenDetached = keepAliveWhenDetached;
             focusable = true;
             style.backgroundColor = EmptyBackground;
             style.minHeight = 120;
@@ -174,13 +182,19 @@ namespace UnityWry.Editor
             _status.style.whiteSpace = WhiteSpace.Normal;
             Add(_status);
 
-            Action<WebViewEventKind, ReadOnlyMemory<char>> receive = Receive;
-            _poll = schedule.Execute(() => _browser?.Poll(receive)).Every(16);
+            _receive = Receive;
+            _poll = schedule.Execute(PollBrowser).Every(16);
             _poll.Pause();
             _openAfterAttach = schedule.Execute(OpenAttachedSource);
             _openAfterAttach.Pause();
             RegisterCallback<AttachToPanelEvent>(_ =>
             {
+                if (_browser is { } browser)
+                {
+                    browser.SetVisible(true);
+                    return;
+                }
+
                 // WebView2 creation can pump window messages. Finish changing the visual tree first.
                 _openAfterAttach.Resume();
                 ReloadSource();
@@ -188,9 +202,14 @@ namespace UnityWry.Editor
             RegisterCallback<DetachFromPanelEvent>(_ =>
             {
                 _openAfterAttach.Pause();
-                DisposeBrowser();
+                if (_keepAliveWhenDetached && _browser is { } browser)
+                    browser.SetVisible(false);
+                else
+                    DisposeBrowser();
             });
         }
+
+        private void PollBrowser() => _browser?.Poll(_receive);
 
         private void OpenAttachedSource()
         {
@@ -209,7 +228,7 @@ namespace UnityWry.Editor
             _pendingNavigationHeaders = WebHeaders.Encode(headers);
             _source = address.Trim();
             _html = null;
-            return panel == null || ReloadSource();
+            return (panel == null && !IsOpen) || ReloadSource();
         }
 
         /// <summary>Loads a URL or path supplied as UTF-8 bytes, now or on the next attachment.</summary>
@@ -228,13 +247,13 @@ namespace UnityWry.Editor
             _html = html;
             _source = null;
             _pendingNavigationHeaders = null;
-            return panel == null || ReloadSource();
+            return (panel == null && !IsOpen) || ReloadSource();
         }
 
-        /// <summary>Loads the configured URL or inline HTML again in the attached panel.</summary>
+        /// <summary>Loads the configured URL or inline HTML again.</summary>
         public bool ReloadSource()
         {
-            if (panel == null || (_source == null && _html == null)) return false;
+            if ((panel == null && !IsOpen) || (_source == null && _html == null)) return false;
             string? headersJson = _pendingNavigationHeaders;
             _pendingNavigationHeaders = null;
             string? resolved = null;
@@ -301,7 +320,9 @@ namespace UnityWry.Editor
             }
             if (browser == null) return Fail(error ?? "Could not open the Inspector preview.");
             _browser = browser;
-            _poll.Resume();
+            // UI Toolkit stops scheduled work on detached elements.
+            if (_keepAliveWhenDetached) EditorApplication.update += PollBrowser;
+            else _poll.Resume();
             _status.style.display = DisplayStyle.None;
             style.backgroundColor = Color.clear;
             return true;
@@ -347,7 +368,8 @@ namespace UnityWry.Editor
 
         private void OnBrowserClosed(string? failure)
         {
-            _poll.Pause();
+            if (_keepAliveWhenDetached) EditorApplication.update -= PollBrowser;
+            else _poll.Pause();
             bool hadHistory = CanGoBack || CanGoForward;
             _browser = null;
             _cookies?.Close();

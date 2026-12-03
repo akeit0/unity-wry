@@ -596,7 +596,11 @@ Changing `Source` or calling `LoadHtml(markup)` loads a new document in the same
 If a configured local file is missing, `LastError` reports the problem and the current page stays
 open. Call `ReloadSource()` once the file exists. The next accepted source clears `LastError`.
 Use `LastLoadError` for a load failure reported by the browser itself.
-Detaching releases the browser. Reattaching loads the last configured document in a fresh browser.
+By default, detaching releases the browser. Reattaching loads the last configured document in a fresh browser.
 Call `Close()` to clear the configured document as well.
+
+For a dockable Editor window, construct the element with
+`new WryPreviewElement(keepAliveWhenDetached: true)` to keep the open page and its history when
+switching tabs. Keep the same element instance and call its `Close()` from the window's `OnDestroy`.
 
 For CSS-selector automation in Play Mode and UI Toolkit previews, see the [Unity Pipeline commands](../UnityWRY/Packages/com.akeit0.unitywry/README.md#automate-html-controls-with-unity-pipeline).

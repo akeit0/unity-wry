@@ -82,7 +82,9 @@ no additional access.
   early and `Open()` to reopen it.
 - **UI Toolkit Editor tool** — add `UnityWry.Editor.WryPreviewElement` to the visual tree and
   set `Source` or call `LoadHtml`. Attaching to a supported Editor panel starts the configured
-  browser and detaching releases it. Read `LastError` if the source cannot be opened.
+  browser. Detaching releases it by default. For a dockable window, use
+  `new WryPreviewElement(keepAliveWhenDetached: true)` and call `Close()` from `OnDestroy`.
+  Read `LastError` if the source cannot be opened.
 - **World-space surface** — create a `WebViewSession` with `OpenTexture` or `OpenTextureHtml`.
   Call `Poll()` each update, draw `Texture` once the first frame arrives, and dispose the
   session when the surface closes. Your code maps pointer hits to top-left viewport pixels
