@@ -567,13 +567,15 @@ in Inspectors and Editor windows use the bundled native plugin inside Unity. Ins
 [Windows runtime prerequisites](../README.md#windows-runtime-prerequisites) before opening a preview on Windows.
 Restart Unity after rebuilding a plugin the Editor has loaded.
 
-- **Edit Mode**: Enable **Preview in Game View** on a `WebView` component. Reload and DevTools
-  are available in the Inspector. Turning off the toggle, leaving the Inspector, or entering
-  Play Mode closes the preview.
+- **Edit Mode**: Enable **Preview in Game View** on a `WebView` component. **Show Game View**
+  returns to the preview, and **Reload** applies the current Inspector settings. Turning off
+  the toggle, leaving the Inspector, or entering Play Mode closes the preview.
 - **Play Mode**: The browser follows the Game View's bounds and zoom. The Inspector's
-  **Runtime** panel shows URL, title, and bounds. Enable **Options > Transparent** and
-  use a transparent HTML body to blend the page over the scene. Use an OS screenshot to capture
-  the native overlay.
+  **Runtime** panel shows the current address, title, and bounds. Enter a URL or local path and
+  press Enter or select **Go**. Press Esc to discard an address edit. **Open** uses the component's
+  initial page. Enable **Options > Transparent** and use a transparent HTML body to blend the page
+  over the scene.
+  Use an OS screenshot to capture the native overlay.
 - **Editor windows and custom inspectors**: Embed a `WryPreviewElement` in C# or UXML. It opens
   after attachment to a supported Editor panel and clips to the element's scroll viewport.
   The element queues messages sent immediately after attachment until the page loads.
