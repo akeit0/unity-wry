@@ -1,6 +1,6 @@
 {
   "name": "com.akeit0.unitywry",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "displayName": "UnityWRY WebView",
   "description": "Embeds the system webview (WebView2 on Windows x64 and WKWebView on macOS) in Unity desktop players through WRY, with a live in-Editor preview and a typed JavaScript bridge.",
   "unity": "6000.3",
