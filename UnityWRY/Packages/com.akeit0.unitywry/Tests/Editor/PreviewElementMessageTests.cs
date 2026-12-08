@@ -211,8 +211,12 @@ namespace UnityWry.Tests
             string html = "<title>Allowed</title>" +
                 "<iframe id='inline' srcdoc='<title>Inline frame</title>'></iframe>" +
                 $"<iframe id='callback' src='{callbackPath}'></iframe>";
-            var resources = new WebResourceProtocol((request, reply) => reply.RespondText(
-                request.Path == "/" ? html : "<title>Callback frame</title>", "text/html"));
+            var resources = new WebResourceProtocol((request, reply) => reply.RespondText(request.Path switch
+            {
+                "/" => html,
+                "/recovery" => "<title>Recovery</title>",
+                _ => "<title>Callback frame</title>"
+            }, "text/html"));
             page.Options.ResourceProtocol = resources;
             page.Options.NavigationPolicy = new WebNavigationPolicy(resources.BaseUrl);
             var blocked = new List<string>();
@@ -242,6 +246,17 @@ namespace UnityWry.Tests
             var title = page.EvalAsync<string>("document.title");
             yield return WaitFor(() => title.IsCompleted, "page title");
             Assert.AreEqual("Allowed", title.Result);
+            string recovery = resources.BaseUrl.TrimEnd('/') + "/recovery";
+            page.NavigationBlocked += _ =>
+            {
+                Assert.AreEqual(resources.BaseUrl, page.Source);
+                Assert.IsTrue(page.Navigate(recovery));
+            };
+            Assert.IsFalse(page.Navigate(outside));
+            yield return WaitFor(() => page.Title == "Recovery", "navigation from the blocked callback");
+            page.RemoveFromHierarchy();
+            Attach(page);
+            yield return WaitFor(() => page.Title == "Recovery", "reattached recovery page");
         }
 
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
@@ -284,6 +299,8 @@ namespace UnityWry.Tests
                 Assert.IsTrue(page.Navigate(url, headers));
                 Attach(page);
                 Assert.IsFalse(page.IsOpen);
+                Assert.IsFalse(page.Navigate(Path.Combine(Path.GetTempPath(), System.Guid.NewGuid() + ".html")));
+                Assert.AreEqual(url, page.Source);
                 page.RemoveFromHierarchy();
                 yield return ExpectPage("/preview", "marked");
                 page.RemoveFromHierarchy();
@@ -300,6 +317,24 @@ namespace UnityWry.Tests
                 page.Close();
                 server.Stop();
             }
+        }
+
+        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        public IEnumerator RejectedNavigationDoesNotReplaceTheConfiguredPage()
+        {
+            var page = new WryPreviewElement();
+            Assert.IsTrue(page.LoadHtml("<title>Original</title>"));
+            Attach(page);
+            yield return WaitFor(() => page.Title == "Original", "original page");
+            ulong id = page.DocumentId;
+            string missing = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid() + ".html");
+            Assert.IsFalse(page.Navigate(missing));
+            Assert.AreEqual(id, page.DocumentId);
+            StringAssert.Contains(Path.GetFileName(missing), page.LastError);
+            page.RemoveFromHierarchy();
+            Attach(page);
+            yield return WaitFor(() => page.Title == "Original" || page.LastError != null, "reattached page");
+            Assert.AreEqual("Original", page.Title, page.LastError);
         }
 
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]

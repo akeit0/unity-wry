@@ -225,10 +225,7 @@ namespace UnityWry.Editor
         public bool Navigate(string address, IReadOnlyDictionary<string, string>? headers = null)
         {
             if (string.IsNullOrWhiteSpace(address) || address.IndexOf('\0') >= 0) return false;
-            _pendingNavigationHeaders = WebHeaders.Encode(headers);
-            _source = address.Trim();
-            _html = null;
-            return (panel == null && !IsOpen) || ReloadSource();
+            return SetSource(address.Trim(), null, WebHeaders.Encode(headers));
         }
 
         /// <summary>Loads a URL or path supplied as UTF-8 bytes, now or on the next attachment.</summary>
@@ -244,24 +241,31 @@ namespace UnityWry.Editor
         {
             if (html == null) throw new ArgumentNullException(nameof(html));
             if (html.IndexOf('\0') >= 0) return false;
-            _html = html;
-            _source = null;
-            _pendingNavigationHeaders = null;
-            return (panel == null && !IsOpen) || ReloadSource();
+            return SetSource(null, html, null);
         }
 
         /// <summary>Loads the configured URL or inline HTML again.</summary>
-        public bool ReloadSource()
+        public bool ReloadSource() =>
+            (panel != null || IsOpen) && (_source != null || _html != null) &&
+            LoadSource(_source, _html, _pendingNavigationHeaders);
+
+        private bool SetSource(string? address, string? html, string? headersJson)
         {
-            if ((panel == null && !IsOpen) || (_source == null && _html == null)) return false;
-            string? headersJson = _pendingNavigationHeaders;
-            _pendingNavigationHeaders = null;
+            if ((panel != null || IsOpen) && !LoadSource(address, html, headersJson)) return false;
+            _source = address;
+            _html = html;
+            _pendingNavigationHeaders = IsOpen ? null : headersJson;
+            return true;
+        }
+
+        private bool LoadSource(string? address, string? html, string? headersJson)
+        {
             string? resolved = null;
-            if (_source != null)
+            if (address != null)
             {
-                bool projectAsset = _source.StartsWith("Assets/", StringComparison.Ordinal)
-                    || _source.StartsWith(@"Assets\", StringComparison.Ordinal);
-                string path = projectAsset ? Application.dataPath + _source.Substring("Assets".Length).Replace('\\', '/') : _source;
+                bool projectAsset = address.StartsWith("Assets/", StringComparison.Ordinal)
+                    || address.StartsWith(@"Assets\", StringComparison.Ordinal);
+                string path = projectAsset ? Application.dataPath + address.Substring("Assets".Length).Replace('\\', '/') : address;
                 if (!WebViewUrl.TryResolve(path, out resolved, out string? error))
                 {
                     _status.text = LastError = error;
@@ -278,7 +282,7 @@ namespace UnityWry.Editor
             }
             if (_browser is { } browser)
             {
-                bool accepted = resolved != null ? browser.NavigateText(resolved, headersJson) : browser.LoadHtmlText(_html!);
+                bool accepted = resolved != null ? browser.NavigateText(resolved, headersJson) : browser.LoadHtmlText(html!);
                 if (accepted)
                 {
                     LastError = null;
@@ -290,26 +294,19 @@ namespace UnityWry.Editor
             _document?.CancelRequests();
             var document = _document = new WebViewDocument(resolved, entries => _browser?.DeliverMessage(entries) == true,
                 !options.DisableBridge, options.NavigationPolicy, options.InterceptNavigation != null);
-            string source = resolved ?? _html!;
-            bool html = resolved == null;
+            string source = resolved ?? html!;
             LastError = null;
             if (_openAfterAttach.isActive)
             {
-                // Detaching can cancel this scheduled open. Keep the headers with
-                // the configured source until the browser actually starts opening.
-                _pendingNavigationHeaders = headersJson;
-                _pendingOpen = () =>
-                {
-                    _pendingNavigationHeaders = null;
-                    Open(source, html, headersJson, options, document);
-                };
+                _pendingOpen = () => Open(source, resolved == null, headersJson, options, document);
                 return true;
             }
-            return Open(source, html, headersJson, options, document);
+            return Open(source, resolved == null, headersJson, options, document);
         }
 
         private bool Open(string source, bool html, string? headersJson, WebViewOptions options, WebViewDocument document)
         {
+            _pendingNavigationHeaders = null;
 #if UNITY_EDITOR_WIN || UNITY_EDITOR_OSX
             if (!UseNativeOverlay && this.GetFirstAncestorOfType<InspectorElement>() == null)
                 return Fail("Texture previews are available in standalone players.");
