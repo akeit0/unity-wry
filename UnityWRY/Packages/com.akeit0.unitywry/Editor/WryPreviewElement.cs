@@ -295,7 +295,14 @@ namespace UnityWry.Editor
             LastError = null;
             if (_openAfterAttach.isActive)
             {
-                _pendingOpen = () => Open(source, html, headersJson, options, document);
+                // Detaching can cancel this scheduled open. Keep the headers with
+                // the configured source until the browser actually starts opening.
+                _pendingNavigationHeaders = headersJson;
+                _pendingOpen = () =>
+                {
+                    _pendingNavigationHeaders = null;
+                    Open(source, html, headersJson, options, document);
+                };
                 return true;
             }
             return Open(source, html, headersJson, options, document);

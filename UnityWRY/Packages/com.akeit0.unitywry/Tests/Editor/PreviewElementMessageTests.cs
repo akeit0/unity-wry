@@ -245,6 +245,64 @@ namespace UnityWry.Tests
         }
 
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        public IEnumerator DeferredNavigationKeepsHeadersUntilFirstOpen()
+        {
+            var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            server.Start();
+            string url = "http://127.0.0.1:" + ((System.Net.IPEndPoint)server.LocalEndpoint).Port + "/preview";
+            var page = new WryPreviewElement();
+            page.Options.Incognito = true;
+
+            async System.Threading.Tasks.Task<string> Respond()
+            {
+                using var client = await server.AcceptTcpClientAsync().ConfigureAwait(false);
+                using var stream = client.GetStream();
+                using var reader = new StreamReader(stream);
+                string requestLine = await reader.ReadLineAsync().ConfigureAwait(false);
+                bool marked = false;
+                string line;
+                while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync().ConfigureAwait(false)))
+                    marked |= string.Equals(line, "X-Preview-Probe: first", System.StringComparison.OrdinalIgnoreCase);
+                string body = "<link rel='icon' href='data:,'><title>" + (marked ? "marked" : "plain") + "</title>";
+                var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n" + body);
+                await stream.WriteAsync(response, 0, response.Length).ConfigureAwait(false);
+                return requestLine;
+            }
+
+            IEnumerator ExpectPage(string path, string expected)
+            {
+                var serving = Respond();
+                Attach(page);
+                yield return WaitFor(() => serving.IsCompleted && page.IsOpen && !string.IsNullOrEmpty(page.Title), "HTTP response title");
+                StringAssert.StartsWith("GET " + path + " ", serving.GetAwaiter().GetResult());
+                Assert.AreEqual(expected, page.Title);
+            }
+
+            try
+            {
+                var headers = new Dictionary<string, string> { ["X-Preview-Probe"] = "first" };
+                Assert.IsTrue(page.Navigate(url, headers));
+                Attach(page);
+                Assert.IsFalse(page.IsOpen);
+                page.RemoveFromHierarchy();
+                yield return ExpectPage("/preview", "marked");
+                page.RemoveFromHierarchy();
+                yield return ExpectPage("/preview", "plain");
+                page.RemoveFromHierarchy();
+                Assert.IsTrue(page.Navigate(url, headers));
+                Attach(page);
+                Assert.IsTrue(page.Navigate(url + "?replacement"));
+                page.RemoveFromHierarchy();
+                yield return ExpectPage("/preview?replacement", "plain");
+            }
+            finally
+            {
+                page.Close();
+                server.Stop();
+            }
+        }
+
+        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
         public IEnumerator RetainedPreviewProcessesRequestsWhileDetachedAndSurvivesReattachment()
         {
             var page = new WryPreviewElement(keepAliveWhenDetached: true);
