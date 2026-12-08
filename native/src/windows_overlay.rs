@@ -36,11 +36,14 @@ use wry::{
 #[path = "windows_overlay/host_motion.rs"]
 mod host_motion;
 use host_motion::HostMotion;
+#[path = "windows_overlay/owner_watch.rs"]
+mod owner_watch;
+use owner_watch::OwnerWatch;
 
 pub(crate) struct Overlay {
     window: HWND,
     motion: HostMotion,
-    pane: Cell<HWND>,
+    owner_watch: OwnerWatch,
     visible: Cell<bool>,
     display_scale: Cell<f64>,
     page_zoom: Cell<f64>,
@@ -93,10 +96,13 @@ impl Overlay {
                 DeleteObject(region);
             }
         }
+        let owner_watch = OwnerWatch::new(window).inspect_err(|_| unsafe {
+            DestroyWindow(window);
+        })?;
         Ok(Self {
             window,
             motion: HostMotion::new(window),
-            pane: Cell::new(null_mut()),
+            owner_watch,
             visible: Cell::new(true),
             display_scale: Cell::new(1.0),
             page_zoom: Cell::new(1.0),
@@ -196,7 +202,7 @@ impl Overlay {
             view.controller()
                 .NotifyParentWindowPositionChanged()
                 .map_err(|error| error.to_string())?;
-            if self.pane.replace(pane).is_null() && self.visible.get() {
+            if self.owner_watch.pane.replace(pane).is_null() && self.visible.get() {
                 ShowWindow(self.window, SW_SHOWNOACTIVATE);
             }
         }
@@ -220,7 +226,7 @@ impl Overlay {
     }
 
     fn focus_parent(&self) {
-        let pane = self.pane.get();
+        let pane = self.owner_watch.pane.get();
         unsafe {
             let current = GetFocus();
             if !pane.is_null() && (current == self.window || IsChild(self.window, current) != 0) {
@@ -275,7 +281,7 @@ impl Overlay {
     pub(crate) fn hide(&self) {
         self.motion.stop();
         self.focus_parent();
-        self.pane.set(null_mut());
+        self.owner_watch.pane.set(null_mut());
         unsafe {
             ShowWindow(self.window, SW_HIDE);
             // Unity may destroy a floating host while moving its tab into another pane.
@@ -293,7 +299,7 @@ impl Overlay {
         view.set_visible(visible)
             .map_err(|error| error.to_string())?;
         self.visible.set(visible);
-        let show = visible && !self.pane.get().is_null();
+        let show = visible && !self.owner_watch.pane.get().is_null();
         unsafe { ShowWindow(self.window, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         Ok(())
     }
