@@ -148,34 +148,40 @@ namespace UnityWry.Tests
         }
 
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
-        [UnityPlatform(RuntimePlatform.WindowsEditor)]
+        [UnityPlatform(RuntimePlatform.WindowsEditor, RuntimePlatform.OSXEditor)]
         public IEnumerator BlockedRedirectSettlesTheDocumentAndAllowsRecovery()
         {
             var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            var recoveryListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
             listener.Start();
-            recoveryListener.Start();
             int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
             string allowed = "http://127.0.0.1:" + port;
-            string recovery = "http://127.0.0.1:" + ((System.Net.IPEndPoint)recoveryListener.LocalEndpoint).Port;
             string blocked = "http://localhost:" + port + "/blocked";
-            var serving = Serve(listener, "302 Found\r\nLocation: " + blocked, "");
+            // WebKit can open idle speculative TCP connections. Use the resource
+            // protocol for recovery so the fixture only serves the actual HTTP redirect.
+            var recovery = new WebResourceProtocol((_, reply) =>
+                reply.RespondText("<title>Recovered</title>", "text/html"));
+            var serving = Redirect(listener, blocked);
 
-            static async System.Threading.Tasks.Task Serve(System.Net.Sockets.TcpListener server, string status, string body)
+            static async System.Threading.Tasks.Task Redirect(System.Net.Sockets.TcpListener server, string target)
             {
                 using var client = await server.AcceptTcpClientAsync().ConfigureAwait(false);
                 using var stream = client.GetStream();
-                var request = new byte[4096];
-                await stream.ReadAsync(request, 0, request.Length).ConfigureAwait(false);
-                var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 " + status +
-                    "\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body);
+                using var reader = new StreamReader(stream);
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync().ConfigureAwait(false))) { }
+                var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 302 Found\r\nLocation: " + target +
+                    "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(response, 0, response.Length).ConfigureAwait(false);
             }
 
             try
             {
                 using var session = WebViewSession.Open(allowed + "/start", new RectInt(0, 0, 160, 100),
-                    new WebViewOptions { Incognito = true, NavigationPolicy = new WebNavigationPolicy(allowed, recovery) });
+                    new WebViewOptions
+                    {
+                        Incognito = true,
+                        NavigationPolicy = new WebNavigationPolicy(allowed, recovery.BaseUrl),
+                        ResourceProtocol = recovery
+                    });
                 string denied = null;
                 session.NavigationBlocked += url => denied = url;
                 var evaluation = session.EvalJsonAsync("document.title");
@@ -188,18 +194,15 @@ namespace UnityWry.Tests
                 Assert.AreEqual(blocked, session.LastLoadError?.Url);
                 Assert.Throws<System.InvalidOperationException>(() => evaluation.GetAwaiter().GetResult());
                 Assert.Throws<System.InvalidOperationException>(() => capture.GetAwaiter().GetResult());
-                serving = Serve(recoveryListener, "200 OK", "<title>Recovered</title>");
-                Assert.IsTrue(session.Navigate(recovery + "/recovery"));
+                Assert.IsTrue(session.Navigate(recovery.BaseUrl + "recovery"));
                 var recovered = session.EvalJsonAsync("document.title");
                 yield return WaitFor(() => recovered.IsCompleted, "evaluation after recovery", session.Poll);
-                serving.GetAwaiter().GetResult();
                 Assert.AreEqual("\"Recovered\"", recovered.GetAwaiter().GetResult());
                 Assert.IsNull(session.LastLoadError);
             }
             finally
             {
                 listener.Stop();
-                recoveryListener.Stop();
             }
         }
 
