@@ -8,21 +8,25 @@ use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
 use windows_core::Interface;
 use windows_sys::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         Graphics::{
             Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow},
             Gdi::{CreateRectRgn, DeleteObject},
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetActiveWindow, SetFocus},
+            Input::KeyboardAndMouse::{
+                EnableWindow, GetActiveWindow, GetFocus, SetActiveWindow, SetFocus,
+            },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV, GW_OWNER,
-                GWL_EXSTYLE, GWLP_HWNDPARENT, GetAncestor, GetWindow, GetWindowLongPtrW, IsChild,
-                IsWindow, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SWP_NOOWNERZORDER, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_LAYERED,
-                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GCW_ATOM, GW_HWNDPREV,
+                GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GetAncestor, GetClassWord, GetWindow,
+                GetWindowLongPtrW, IsChild, IsWindow, IsWindowVisible, LWA_ALPHA, PostMessageW,
+                RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_APP, WNDCLASSW,
+                WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                WS_POPUP,
             },
         },
     },
@@ -39,6 +43,64 @@ use host_motion::HostMotion;
 #[path = "windows_overlay/owner_watch.rs"]
 mod owner_watch;
 use owner_watch::OwnerWatch;
+
+const RESTORE_HOST_ORDER: u32 = WM_APP + 1;
+
+unsafe extern "system" fn overlay_message(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe {
+        if message == WM_ACTIVATE && wparam & 0xffff != 0 {
+            // Activation finishes changing the owned popup's Z order after this callback.
+            PostMessageW(window, RESTORE_HOST_ORDER, 0, 0);
+        } else if message == RESTORE_HOST_ORDER {
+            if GetActiveWindow() == window {
+                restore_host_order(window);
+            }
+            return 0;
+        }
+        DefWindowProcW(window, message, wparam, lparam)
+    }
+}
+
+// Unity floating panes are themselves owned by the main Editor window. Keep a
+// main-window overlay below these panes while retaining WebView2 keyboard focus.
+unsafe fn restore_host_order(window: HWND) {
+    unsafe {
+        let owner = GetWindow(window, GW_OWNER);
+        if owner.is_null() {
+            return;
+        }
+        let overlay_class = GetClassWord(window, GCW_ATOM);
+        let mut behind: HWND = null_mut();
+        let mut previous = GetWindow(owner, GW_HWNDPREV);
+        while !previous.is_null() && previous != window {
+            if behind.is_null()
+                && GetWindow(previous, GW_OWNER) == owner
+                && IsWindowVisible(previous) != 0
+                && GetClassWord(previous, GCW_ATOM) != overlay_class
+                && GetWindowLongPtrW(previous, GWL_EXSTYLE) & WS_EX_TOPMOST as isize == 0
+            {
+                behind = previous;
+            }
+            previous = GetWindow(previous, GW_HWNDPREV);
+        }
+        if previous == window && !behind.is_null() {
+            SetWindowPos(
+                window,
+                behind,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+}
 
 pub(crate) struct Overlay {
     window: HWND,
@@ -58,7 +120,7 @@ impl Overlay {
         let window = unsafe {
             let instance = GetModuleHandleW(null_mut());
             RegisterClassW(&WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
+                lpfnWndProc: Some(overlay_message),
                 hInstance: instance,
                 lpszClassName: class,
                 ..Default::default()
