@@ -147,35 +147,105 @@ namespace UnityWry.Tests
             catch (System.InvalidOperationException) when (stopped.IsCancellationRequested) { }
         }
 
-        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        [UnityTest, Explicit("Requires WebView2 and the native browser plugin.")]
         [UnityPlatform(RuntimePlatform.WindowsEditor)]
+        public IEnumerator RepeatedNavigationTargetSettlesOnlyTheLastDocument()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid().ToString("N")));
+            try
+            {
+                string Page(string name)
+                {
+                    string path = Path.Combine(directory.FullName, name + ".html");
+                    File.WriteAllText(path, "<title>" + name + "</title><script>window.marks=[];unity.on('mark',v=>marks.push(v))</script>");
+                    return path;
+                }
+                var a = Page("A");
+                var b = Page("B");
+                var c = Page("C");
+                using var session = WebViewSession.Open(a, new RectInt(0, 0, 160, 100));
+                yield return WaitFor(() => !session.IsLoading, "initial page", session.Poll);
+                var failures = new System.Collections.Generic.List<string>();
+                session.LoadFailed += e => failures.Add(e.Url);
+
+                foreach (var targets in new[] { new[] { c, b, c }, new[] { b, b }, new[] { c, c, b, c }, new[] { b, c, b, b } })
+                {
+                    string expected = Path.GetFileNameWithoutExtension(targets[targets.Length - 1]);
+                    for (int i = 0; i < targets.Length; i++)
+                    {
+                        Assert.IsTrue(session.Navigate(targets[i]));
+                        Assert.IsTrue(session.Messages.Send("mark", i.ToString()));
+                    }
+                    var result = session.EvalAsync<string>("document.title+'|'+marks.join(',')");
+                    yield return WaitFor(() => result.IsCompleted, "final page and message", session.Poll);
+                    CollectionAssert.IsEmpty(failures);
+                    Assert.AreEqual(expected + "|" + (targets.Length - 1), result.GetAwaiter().GetResult());
+                }
+
+                var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                using var stopped = new System.Threading.CancellationTokenSource();
+                var serving = RejectTls(listener, stopped.Token);
+                try
+                {
+                    string bad = "https://127.0.0.1:" + ((System.Net.IPEndPoint)listener.LocalEndpoint).Port + "/unavailable";
+                    Assert.IsTrue(session.Navigate(bad));
+                    Assert.IsTrue(session.Navigate(c));
+                    Assert.IsTrue(session.Navigate(bad));
+                    var result = session.EvalAsync<string>("document.title");
+                    yield return WaitFor(() => result.IsCompleted, "last navigation failure", session.Poll);
+                    CollectionAssert.AreEqual(new[] { bad }, failures);
+                    Assert.IsTrue(result.IsFaulted);
+                    Assert.AreEqual(bad, session.LastLoadError?.Url);
+                    Assert.IsFalse(session.IsLoading);
+                    Assert.IsTrue(session.Navigate(a));
+                    var recovery = session.EvalAsync<string>("document.title");
+                    yield return WaitFor(() => recovery.IsCompleted, "recovery after repeated URL", session.Poll);
+                    Assert.AreEqual("A", recovery.GetAwaiter().GetResult());
+                    CollectionAssert.AreEqual(new[] { bad }, failures);
+                }
+                finally { stopped.Cancel(); listener.Stop(); }
+                yield return WaitFor(() => serving.IsCompleted, "test server shutdown");
+                serving.GetAwaiter().GetResult();
+            }
+            finally { directory.Delete(true); }
+        }
+
+        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        [UnityPlatform(RuntimePlatform.WindowsEditor, RuntimePlatform.OSXEditor)]
         public IEnumerator BlockedRedirectSettlesTheDocumentAndAllowsRecovery()
         {
             var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            var recoveryListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
             listener.Start();
-            recoveryListener.Start();
             int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
             string allowed = "http://127.0.0.1:" + port;
-            string recovery = "http://127.0.0.1:" + ((System.Net.IPEndPoint)recoveryListener.LocalEndpoint).Port;
             string blocked = "http://localhost:" + port + "/blocked";
-            var serving = Serve(listener, "302 Found\r\nLocation: " + blocked, "");
+            // WebKit can open idle speculative TCP connections. Use the resource
+            // protocol for recovery so the fixture only serves the actual HTTP redirect.
+            var recovery = new WebResourceProtocol((_, reply) =>
+                reply.RespondText("<title>Recovered</title>", "text/html"));
+            var serving = Redirect(listener, blocked);
 
-            static async System.Threading.Tasks.Task Serve(System.Net.Sockets.TcpListener server, string status, string body)
+            static async System.Threading.Tasks.Task Redirect(System.Net.Sockets.TcpListener server, string target)
             {
                 using var client = await server.AcceptTcpClientAsync().ConfigureAwait(false);
                 using var stream = client.GetStream();
-                var request = new byte[4096];
-                await stream.ReadAsync(request, 0, request.Length).ConfigureAwait(false);
-                var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 " + status +
-                    "\r\nContent-Type: text/html\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body);
+                using var reader = new StreamReader(stream);
+                while (!string.IsNullOrEmpty(await reader.ReadLineAsync().ConfigureAwait(false))) { }
+                var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 302 Found\r\nLocation: " + target +
+                    "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 await stream.WriteAsync(response, 0, response.Length).ConfigureAwait(false);
             }
 
             try
             {
                 using var session = WebViewSession.Open(allowed + "/start", new RectInt(0, 0, 160, 100),
-                    new WebViewOptions { Incognito = true, NavigationPolicy = new WebNavigationPolicy(allowed, recovery) });
+                    new WebViewOptions
+                    {
+                        Incognito = true,
+                        NavigationPolicy = new WebNavigationPolicy(allowed, recovery.BaseUrl),
+                        ResourceProtocol = recovery
+                    });
                 string denied = null;
                 session.NavigationBlocked += url => denied = url;
                 var evaluation = session.EvalJsonAsync("document.title");
@@ -188,18 +258,15 @@ namespace UnityWry.Tests
                 Assert.AreEqual(blocked, session.LastLoadError?.Url);
                 Assert.Throws<System.InvalidOperationException>(() => evaluation.GetAwaiter().GetResult());
                 Assert.Throws<System.InvalidOperationException>(() => capture.GetAwaiter().GetResult());
-                serving = Serve(recoveryListener, "200 OK", "<title>Recovered</title>");
-                Assert.IsTrue(session.Navigate(recovery + "/recovery"));
+                Assert.IsTrue(session.Navigate(recovery.BaseUrl + "recovery"));
                 var recovered = session.EvalJsonAsync("document.title");
                 yield return WaitFor(() => recovered.IsCompleted, "evaluation after recovery", session.Poll);
-                serving.GetAwaiter().GetResult();
                 Assert.AreEqual("\"Recovered\"", recovered.GetAwaiter().GetResult());
                 Assert.IsNull(session.LastLoadError);
             }
             finally
             {
                 listener.Stop();
-                recoveryListener.Stop();
             }
         }
 
@@ -211,8 +278,12 @@ namespace UnityWry.Tests
             string html = "<title>Allowed</title>" +
                 "<iframe id='inline' srcdoc='<title>Inline frame</title>'></iframe>" +
                 $"<iframe id='callback' src='{callbackPath}'></iframe>";
-            var resources = new WebResourceProtocol((request, reply) => reply.RespondText(
-                request.Path == "/" ? html : "<title>Callback frame</title>", "text/html"));
+            var resources = new WebResourceProtocol((request, reply) => reply.RespondText(request.Path switch
+            {
+                "/" => html,
+                "/recovery" => "<title>Recovery</title>",
+                _ => "<title>Callback frame</title>"
+            }, "text/html"));
             page.Options.ResourceProtocol = resources;
             page.Options.NavigationPolicy = new WebNavigationPolicy(resources.BaseUrl);
             var blocked = new List<string>();
@@ -242,6 +313,95 @@ namespace UnityWry.Tests
             var title = page.EvalAsync<string>("document.title");
             yield return WaitFor(() => title.IsCompleted, "page title");
             Assert.AreEqual("Allowed", title.Result);
+            string recovery = resources.BaseUrl.TrimEnd('/') + "/recovery";
+            page.NavigationBlocked += _ =>
+            {
+                Assert.AreEqual(resources.BaseUrl, page.Source);
+                Assert.IsTrue(page.Navigate(recovery));
+            };
+            Assert.IsFalse(page.Navigate(outside));
+            yield return WaitFor(() => page.Title == "Recovery", "navigation from the blocked callback");
+            page.RemoveFromHierarchy();
+            Attach(page);
+            yield return WaitFor(() => page.Title == "Recovery", "reattached recovery page");
+        }
+
+        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        public IEnumerator DeferredNavigationKeepsHeadersUntilFirstOpen()
+        {
+            var server = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            server.Start();
+            string url = "http://127.0.0.1:" + ((System.Net.IPEndPoint)server.LocalEndpoint).Port + "/preview";
+            var page = new WryPreviewElement();
+            page.Options.Incognito = true;
+
+            async System.Threading.Tasks.Task<string> Respond()
+            {
+                using var client = await server.AcceptTcpClientAsync().ConfigureAwait(false);
+                using var stream = client.GetStream();
+                using var reader = new StreamReader(stream);
+                string requestLine = await reader.ReadLineAsync().ConfigureAwait(false);
+                bool marked = false;
+                string line;
+                while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync().ConfigureAwait(false)))
+                    marked |= string.Equals(line, "X-Preview-Probe: first", System.StringComparison.OrdinalIgnoreCase);
+                string body = "<link rel='icon' href='data:,'><title>" + (marked ? "marked" : "plain") + "</title>";
+                var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: " + body.Length + "\r\n\r\n" + body);
+                await stream.WriteAsync(response, 0, response.Length).ConfigureAwait(false);
+                return requestLine;
+            }
+
+            IEnumerator ExpectPage(string path, string expected)
+            {
+                var serving = Respond();
+                Attach(page);
+                yield return WaitFor(() => serving.IsCompleted && page.IsOpen && !string.IsNullOrEmpty(page.Title), "HTTP response title");
+                StringAssert.StartsWith("GET " + path + " ", serving.GetAwaiter().GetResult());
+                Assert.AreEqual(expected, page.Title);
+            }
+
+            try
+            {
+                var headers = new Dictionary<string, string> { ["X-Preview-Probe"] = "first" };
+                Assert.IsTrue(page.Navigate(url, headers));
+                Attach(page);
+                Assert.IsFalse(page.IsOpen);
+                Assert.IsFalse(page.Navigate(Path.Combine(Path.GetTempPath(), System.Guid.NewGuid() + ".html")));
+                Assert.AreEqual(url, page.Source);
+                page.RemoveFromHierarchy();
+                yield return ExpectPage("/preview", "marked");
+                page.RemoveFromHierarchy();
+                yield return ExpectPage("/preview", "plain");
+                page.RemoveFromHierarchy();
+                Assert.IsTrue(page.Navigate(url, headers));
+                Attach(page);
+                Assert.IsTrue(page.Navigate(url + "?replacement"));
+                page.RemoveFromHierarchy();
+                yield return ExpectPage("/preview?replacement", "plain");
+            }
+            finally
+            {
+                page.Close();
+                server.Stop();
+            }
+        }
+
+        [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
+        public IEnumerator RejectedNavigationDoesNotReplaceTheConfiguredPage()
+        {
+            var page = new WryPreviewElement();
+            Assert.IsTrue(page.LoadHtml("<title>Original</title>"));
+            Attach(page);
+            yield return WaitFor(() => page.Title == "Original", "original page");
+            ulong id = page.DocumentId;
+            string missing = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid() + ".html");
+            Assert.IsFalse(page.Navigate(missing));
+            Assert.AreEqual(id, page.DocumentId);
+            StringAssert.Contains(Path.GetFileName(missing), page.LastError);
+            page.RemoveFromHierarchy();
+            Attach(page);
+            yield return WaitFor(() => page.Title == "Original" || page.LastError != null, "reattached page");
+            Assert.AreEqual("Original", page.Title, page.LastError);
         }
 
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]

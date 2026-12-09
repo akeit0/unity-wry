@@ -8,21 +8,25 @@ use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
 use windows_core::Interface;
 use windows_sys::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         Graphics::{
             Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow},
             Gdi::{CreateRectRgn, DeleteObject},
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetActiveWindow, SetFocus},
+            Input::KeyboardAndMouse::{
+                EnableWindow, GetActiveWindow, GetFocus, SetActiveWindow, SetFocus,
+            },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GW_HWNDPREV, GW_OWNER,
-                GWL_EXSTYLE, GWLP_HWNDPARENT, GetAncestor, GetWindow, GetWindowLongPtrW, IsChild,
-                IsWindow, LWA_ALPHA, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-                SWP_NOOWNERZORDER, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_LAYERED,
-                WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT, GCW_ATOM, GW_HWNDPREV,
+                GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GetAncestor, GetClassWord, GetWindow,
+                GetWindowLongPtrW, IsChild, IsWindow, IsWindowVisible, LWA_ALPHA, PostMessageW,
+                RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_ACTIVATE, WM_APP, WNDCLASSW,
+                WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+                WS_POPUP,
             },
         },
     },
@@ -36,11 +40,72 @@ use wry::{
 #[path = "windows_overlay/host_motion.rs"]
 mod host_motion;
 use host_motion::HostMotion;
+#[path = "windows_overlay/owner_watch.rs"]
+mod owner_watch;
+use owner_watch::OwnerWatch;
+
+const RESTORE_HOST_ORDER: u32 = WM_APP + 1;
+
+unsafe extern "system" fn overlay_message(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe {
+        if message == WM_ACTIVATE && wparam & 0xffff != 0 {
+            // Activation finishes changing the owned popup's Z order after this callback.
+            PostMessageW(window, RESTORE_HOST_ORDER, 0, 0);
+        } else if message == RESTORE_HOST_ORDER {
+            if GetActiveWindow() == window {
+                restore_host_order(window);
+            }
+            return 0;
+        }
+        DefWindowProcW(window, message, wparam, lparam)
+    }
+}
+
+// Unity floating panes are themselves owned by the main Editor window. Keep a
+// main-window overlay below these panes while retaining WebView2 keyboard focus.
+unsafe fn restore_host_order(window: HWND) {
+    unsafe {
+        let owner = GetWindow(window, GW_OWNER);
+        if owner.is_null() {
+            return;
+        }
+        let overlay_class = GetClassWord(window, GCW_ATOM);
+        let mut behind: HWND = null_mut();
+        let mut previous = GetWindow(owner, GW_HWNDPREV);
+        while !previous.is_null() && previous != window {
+            if behind.is_null()
+                && GetWindow(previous, GW_OWNER) == owner
+                && IsWindowVisible(previous) != 0
+                && GetClassWord(previous, GCW_ATOM) != overlay_class
+                && GetWindowLongPtrW(previous, GWL_EXSTYLE) & WS_EX_TOPMOST as isize == 0
+            {
+                behind = previous;
+            }
+            previous = GetWindow(previous, GW_HWNDPREV);
+        }
+        if previous == window && !behind.is_null() {
+            SetWindowPos(
+                window,
+                behind,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
+            );
+        }
+    }
+}
 
 pub(crate) struct Overlay {
     window: HWND,
     motion: HostMotion,
-    pane: Cell<HWND>,
+    owner_watch: OwnerWatch,
     visible: Cell<bool>,
     display_scale: Cell<f64>,
     page_zoom: Cell<f64>,
@@ -55,7 +120,7 @@ impl Overlay {
         let window = unsafe {
             let instance = GetModuleHandleW(null_mut());
             RegisterClassW(&WNDCLASSW {
-                lpfnWndProc: Some(DefWindowProcW),
+                lpfnWndProc: Some(overlay_message),
                 hInstance: instance,
                 lpszClassName: class,
                 ..Default::default()
@@ -93,10 +158,13 @@ impl Overlay {
                 DeleteObject(region);
             }
         }
+        let owner_watch = OwnerWatch::new(window).inspect_err(|_| unsafe {
+            DestroyWindow(window);
+        })?;
         Ok(Self {
             window,
             motion: HostMotion::new(window),
-            pane: Cell::new(null_mut()),
+            owner_watch,
             visible: Cell::new(true),
             display_scale: Cell::new(1.0),
             page_zoom: Cell::new(1.0),
@@ -196,7 +264,7 @@ impl Overlay {
             view.controller()
                 .NotifyParentWindowPositionChanged()
                 .map_err(|error| error.to_string())?;
-            if self.pane.replace(pane).is_null() && self.visible.get() {
+            if self.owner_watch.pane.replace(pane).is_null() && self.visible.get() {
                 ShowWindow(self.window, SW_SHOWNOACTIVATE);
             }
         }
@@ -220,7 +288,7 @@ impl Overlay {
     }
 
     fn focus_parent(&self) {
-        let pane = self.pane.get();
+        let pane = self.owner_watch.pane.get();
         unsafe {
             let current = GetFocus();
             if !pane.is_null() && (current == self.window || IsChild(self.window, current) != 0) {
@@ -275,7 +343,7 @@ impl Overlay {
     pub(crate) fn hide(&self) {
         self.motion.stop();
         self.focus_parent();
-        self.pane.set(null_mut());
+        self.owner_watch.pane.set(null_mut());
         unsafe {
             ShowWindow(self.window, SW_HIDE);
             // Unity may destroy a floating host while moving its tab into another pane.
@@ -293,7 +361,7 @@ impl Overlay {
         view.set_visible(visible)
             .map_err(|error| error.to_string())?;
         self.visible.set(visible);
-        let show = visible && !self.pane.get().is_null();
+        let show = visible && !self.owner_watch.pane.get().is_null();
         unsafe { ShowWindow(self.window, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         Ok(())
     }

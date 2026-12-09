@@ -10,6 +10,10 @@ namespace UnityWryDemo.Editor
     [CustomEditor(typeof(RangeMarker))]
     public sealed class RangeMarkerEditor : UnityEditor.Editor
     {
+        private WryPreviewElement _page;
+
+        private void OnDisable() => _page?.Close();
+
         [Serializable]
         private struct MarkerState
         {
@@ -19,7 +23,8 @@ namespace UnityWryDemo.Editor
 
         public override VisualElement CreateInspectorGUI()
         {
-            var page = new WryPreviewElement { Source = "Assets/Demo/Editor/RangeMarker.html" };
+            _page?.Close();
+            var page = _page = new WryPreviewElement(keepAliveWhenDetached: true);
             page.style.height = 154;
             var radius = serializedObject.FindProperty("radius");
             var tint = serializedObject.FindProperty("tint");
@@ -30,8 +35,16 @@ namespace UnityWryDemo.Editor
             root.Add(htmlControls);
             htmlControls.RegisterValueChangedCallback(evt =>
             {
-                if (evt.newValue) root.Add(page);
-                else page.RemoveFromHierarchy();
+                if (evt.newValue)
+                {
+                    page.Source = "Assets/Demo/Editor/RangeMarker.html";
+                    root.Add(page);
+                }
+                else
+                {
+                    page.Close();
+                    page.RemoveFromHierarchy();
+                }
             });
 
             void SendState()

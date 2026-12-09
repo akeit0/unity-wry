@@ -79,7 +79,10 @@ namespace UnityWry
         /// <summary>Loads inline HTML. An empty string opens a blank page.</summary>
         bool LoadHtml(string html);
         bool Reload();
+        /// <summary>Requests a step back in browser history. On acceptance the destination may still be pending.
+        /// Observe UrlChanged for route changes and LoadFinished for a newly loaded document.</summary>
         bool GoBack();
+        /// <summary>Requests a step forward in browser history, with the same completion semantics as GoBack.</summary>
         bool GoForward();
 
         /// <summary>Runs JavaScript without waiting for a result.</summary>

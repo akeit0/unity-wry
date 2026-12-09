@@ -20,16 +20,16 @@ pub(crate) enum Outcome {
 
 #[cfg(target_os = "macos")]
 mod engine {
-    use std::{cell::Cell, rc::Rc};
+    use std::cell::{Cell, RefCell};
 
     use block2::{DynBlock, RcBlock};
     use objc2::{
-        DeclaredClass, MainThreadOnly, define_class, msg_send,
+        DeclaredClass, MainThreadOnly, Message, define_class, msg_send,
         rc::Retained,
         runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject, Sel},
         sel,
     };
-    use objc2_foundation::{NSError, NSHTTPURLResponse, NSString, ns_string};
+    use objc2_foundation::{NSError, NSHTTPURLResponse, NSString, NSURL, ns_string};
     use objc2_web_kit::{
         WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
         WKNavigationResponse, WKNavigationResponsePolicy, WKWebView,
@@ -38,10 +38,16 @@ mod engine {
 
     use super::Outcome;
 
+    struct ProvisionalNavigation {
+        navigation: Retained<WKNavigation>,
+        blocked_url: Option<String>,
+    }
+
     struct Callbacks {
         original: Retained<ProtocolObject<dyn WKNavigationDelegate>>,
-        allow_navigation: Rc<dyn Fn(&str) -> bool>,
-        provisional_url: std::cell::RefCell<String>,
+        allow_navigation: Box<dyn Fn(&str) -> bool>,
+        provisional: RefCell<Option<ProvisionalNavigation>>,
+        provisional_url: RefCell<String>,
         // The main-frame response status of the navigation in progress.
         status: Cell<Option<u16>>,
         report: Box<dyn Fn(Outcome)>,
@@ -93,14 +99,17 @@ mod engine {
                 let url = unsafe { action.request().URL() }
                     .and_then(|url| url.absoluteString())
                     .map(|url| url.to_string());
-                let allow_navigation = Rc::clone(&self.ivars().allow_navigation);
+                let delegate = self.retain();
                 let handler = handler.copy();
                 // Preserve WRY's download and cancel decisions and filter only
                 // ordinary navigations.
                 let filter = RcBlock::new(move |decision| {
                     let decision = if decision == WKNavigationActionPolicy::Allow
-                        && !url.as_deref().is_some_and(|url| allow_navigation(url))
+                        && !url.as_deref().is_some_and(|url| (delegate.ivars().allow_navigation)(url))
                     {
+                        if let Some(active) = delegate.ivars().provisional.borrow_mut().as_mut() {
+                            active.blocked_url.clone_from(&url);
+                        }
                         WKNavigationActionPolicy::Cancel
                     } else {
                         decision
@@ -136,6 +145,10 @@ mod engine {
 
             #[unsafe(method(webView:didStartProvisionalNavigation:))]
             unsafe fn provisional(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
+                self.ivars().provisional.replace(navigation.map(|navigation| ProvisionalNavigation {
+                    navigation: navigation.retain(),
+                    blocked_url: None,
+                }));
                 self.ivars().status.set(None);
                 self.remember_url(view);
                 if self.forwards(sel!(webView:didStartProvisionalNavigation:)) {
@@ -144,6 +157,7 @@ mod engine {
             }
             #[unsafe(method(webView:didFinishNavigation:))]
             unsafe fn did_finish(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
+                self.take_provisional(navigation);
                 let url = unsafe { view.URL() }
                     .and_then(|url| url.absoluteString())
                     .map_or_else(|| self.ivars().provisional_url.borrow().clone(), |url| url.to_string());
@@ -154,6 +168,7 @@ mod engine {
             }
             #[unsafe(method(webViewWebContentProcessDidTerminate:))]
             unsafe fn content_process_terminated(&self, view: &WKWebView) {
+                self.ivars().provisional.replace(None);
                 self.ivars().status.set(None);
                 (self.ivars().report)(Outcome::ProcessFailed("terminated"));
                 if self.forwards(sel!(webViewWebContentProcessDidTerminate:)) {
@@ -171,12 +186,12 @@ mod engine {
                 }
             }
             #[unsafe(method(webView:didFailNavigation:withError:))]
-            unsafe fn did_fail(&self, view: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
-                self.failed(view, error);
+            unsafe fn did_fail(&self, _: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+                self.failed(navigation, error);
             }
             #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-            unsafe fn did_fail_provisional(&self, view: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
-                self.failed(view, error);
+            unsafe fn did_fail_provisional(&self, _: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+                self.failed(navigation, error);
             }
         }
     );
@@ -193,20 +208,48 @@ mod engine {
             }
         }
 
-        fn failed(&self, _view: &WKWebView, error: &NSError) {
-            if (&*error.domain() == ns_string!("NSURLErrorDomain") && error.code() == -999)
-                || (&*error.domain() == ns_string!("WebKitErrorDomain") && error.code() == 102)
+        fn take_provisional(
+            &self,
+            navigation: Option<&WKNavigation>,
+        ) -> Option<ProvisionalNavigation> {
+            let navigation = navigation?;
+            let mut active = self.ivars().provisional.borrow_mut();
+            if active
+                .as_ref()
+                .is_some_and(|active| std::ptr::eq(&*active.navigation, navigation))
             {
-                return; // A newer navigation or a policy decision superseded this one.
+                active.take()
+            } else {
+                None
             }
-            let url = error
-                .userInfo()
-                .objectForKey(ns_string!("NSErrorFailingURLStringKey"))
-                .and_then(|value| value.downcast::<NSString>().ok());
+        }
+
+        fn failed(&self, navigation: Option<&WKNavigation>, error: &NSError) {
+            let active = self.take_provisional(navigation);
+            let domain = error.domain();
+            if &*domain == ns_string!("NSURLErrorDomain") && error.code() == -999 {
+                return; // A newer navigation superseded this one.
+            }
+            let info = error.userInfo();
+            let url = info
+                .objectForKey(ns_string!("NSErrorFailingURLKey"))
+                .and_then(|value| value.downcast::<NSURL>().ok())
+                .and_then(|url| url.absoluteString())
+                .or_else(|| {
+                    info.objectForKey(ns_string!("NSErrorFailingURLStringKey"))
+                        .and_then(|value| value.downcast::<NSString>().ok())
+                })
+                .map(|url| url.to_string());
+            if &*domain == ns_string!("WebKitErrorDomain") && error.code() == 102 {
+                // A redirect denied by our policy interrupts the same provisional
+                // navigation. Other policy interruptions can occur for downloads.
+                let blocked_url = active.and_then(|active| active.blocked_url);
+                if blocked_url.is_none() || blocked_url != url {
+                    return;
+                }
+            }
             (self.ivars().report)(Outcome::Failed {
-                url: url
-                    .map(|url| url.to_string())
-                    .unwrap_or_else(|| self.ivars().provisional_url.borrow().clone()),
+                url: url.unwrap_or_else(|| self.ivars().provisional_url.borrow().clone()),
                 message: error.localizedDescription().to_string(),
             });
         }
@@ -229,7 +272,8 @@ mod engine {
                 .alloc::<UnityWryLoadDelegate>()
                 .set_ivars(Callbacks {
                     original,
-                    allow_navigation: Rc::new(allow_navigation),
+                    allow_navigation: Box::new(allow_navigation),
+                    provisional: Default::default(),
                     provisional_url: Default::default(),
                     status: Cell::new(None),
                     report: Box::new(report),
@@ -251,7 +295,7 @@ mod engine {
 
 #[cfg(target_os = "windows")]
 mod engine {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::{
             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -270,6 +314,8 @@ mod engine {
 
     pub(crate) struct Observation {
         browser: ICoreWebView2,
+        requests: Rc<RefCell<VecDeque<url::Url>>>,
+        latest: Rc<RefCell<Option<Navigation>>>,
         starting: i64,
         completed: Option<i64>,
         process_failed: Option<i64>,
@@ -279,14 +325,45 @@ mod engine {
         id: u64,
         url: String,
         blocked_redirect: bool,
+        superseded: bool,
     }
 
+    impl Observation {
+        // Navigate returns before WebView2 delivers NavigationStarting. Match accepted
+        // URLs in order so an aborted earlier request cannot finish the next document.
+        pub(crate) fn requested(&self, address: &str) {
+            if let Ok(target) = url::Url::parse(address) {
+                // Fragment changes on the current page need not produce NavigationStarting.
+                if target.fragment().is_some() {
+                    let mut source = Default::default();
+                    if unsafe { self.browser.Source(&mut source) }.is_ok()
+                        && let Ok(current) = url::Url::parse(&take_pwstr(source))
+                        && current[..url::Position::AfterQuery]
+                            == target[..url::Position::AfterQuery]
+                    {
+                        return;
+                    }
+                }
+                if let Some(active) = self.latest.borrow_mut().as_mut() {
+                    active.superseded = true;
+                }
+                // WebView2 can coalesce consecutive requests for the same URL. Keep
+                // a separate entry when another destination intervenes (C, B, C).
+                let mut requests = self.requests.borrow_mut();
+                if requests.back() != Some(&target) {
+                    requests.push_back(target);
+                }
+            }
+        }
+    }
     pub(crate) fn observe(
         view: &WebView,
         report: impl Fn(Outcome) + 'static,
     ) -> Result<Observation, String> {
         let browser = view.webview();
         let latest = Rc::new(RefCell::new(None));
+        let requests = Rc::new(RefCell::new(VecDeque::new()));
+        let accepted = Rc::clone(&requests);
         let starting_url = latest.clone();
         let report = Rc::new(report);
         let report_blocked = report.clone();
@@ -305,8 +382,23 @@ mod engine {
                 // WRY's navigation handler runs first and sets Cancel. A denied
                 // redirect can end the original navigation without a completion event.
                 let url = take_pwstr(uri);
+                let superseded = if redirected.as_bool() {
+                    starting_url
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|n: &Navigation| n.id == id && n.superseded)
+                } else {
+                    let mut accepted = accepted.borrow_mut();
+                    url::Url::parse(&url)
+                        .ok()
+                        .and_then(|target| accepted.iter().position(|u| *u == target))
+                        .is_some_and(|at| {
+                            accepted.drain(..=at);
+                            !accepted.is_empty()
+                        })
+                };
                 let blocked_redirect = redirected.as_bool() && canceled.as_bool();
-                if blocked_redirect {
+                if blocked_redirect && !superseded {
                     report_blocked(Outcome::Failed {
                         url: url.clone(),
                         message: "The browser blocked a redirect for this navigation.".into(),
@@ -316,6 +408,7 @@ mod engine {
                     id,
                     url,
                     blocked_redirect,
+                    superseded,
                 });
             }
             Ok(())
@@ -325,6 +418,8 @@ mod engine {
             .map_err(|e| e.to_string())?;
         let mut observation = Observation {
             browser,
+            requests,
+            latest: latest.clone(),
             starting: token,
             completed: None,
             process_failed: None,
@@ -342,7 +437,8 @@ mod engine {
             }
             let latest = latest.borrow();
             let latest = latest.as_ref();
-            if latest.is_some_and(|last| last.id != id || last.blocked_redirect) {
+            if latest.is_some_and(|last| last.id != id || last.blocked_redirect || last.superseded)
+            {
                 return Ok(());
             }
             let mut source = Default::default();
