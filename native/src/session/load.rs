@@ -251,7 +251,7 @@ mod engine {
 
 #[cfg(target_os = "windows")]
 mod engine {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, collections::VecDeque, rc::Rc};
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::{
             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -270,6 +270,8 @@ mod engine {
 
     pub(crate) struct Observation {
         browser: ICoreWebView2,
+        requests: Rc<RefCell<VecDeque<url::Url>>>,
+        latest: Rc<RefCell<Option<Navigation>>>,
         starting: i64,
         completed: Option<i64>,
         process_failed: Option<i64>,
@@ -279,14 +281,40 @@ mod engine {
         id: u64,
         url: String,
         blocked_redirect: bool,
+        superseded: bool,
     }
 
+    impl Observation {
+        // Navigate returns before WebView2 delivers NavigationStarting. Match accepted
+        // URLs in order so an aborted earlier request cannot finish the next document.
+        pub(crate) fn requested(&self, address: &str) {
+            if let Ok(target) = url::Url::parse(address) {
+                // Fragment changes on the current page need not produce NavigationStarting.
+                if target.fragment().is_some() {
+                    let mut source = Default::default();
+                    if unsafe { self.browser.Source(&mut source) }.is_ok()
+                        && let Ok(current) = url::Url::parse(&take_pwstr(source))
+                        && current[..url::Position::AfterQuery]
+                            == target[..url::Position::AfterQuery]
+                    {
+                        return;
+                    }
+                }
+                if let Some(active) = self.latest.borrow_mut().as_mut() {
+                    active.superseded = true;
+                }
+                self.requests.borrow_mut().push_back(target);
+            }
+        }
+    }
     pub(crate) fn observe(
         view: &WebView,
         report: impl Fn(Outcome) + 'static,
     ) -> Result<Observation, String> {
         let browser = view.webview();
         let latest = Rc::new(RefCell::new(None));
+        let requests = Rc::new(RefCell::new(VecDeque::new()));
+        let accepted = Rc::clone(&requests);
         let starting_url = latest.clone();
         let report = Rc::new(report);
         let report_blocked = report.clone();
@@ -305,8 +333,23 @@ mod engine {
                 // WRY's navigation handler runs first and sets Cancel. A denied
                 // redirect can end the original navigation without a completion event.
                 let url = take_pwstr(uri);
+                let superseded = if redirected.as_bool() {
+                    starting_url
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|n: &Navigation| n.id == id && n.superseded)
+                } else {
+                    let mut accepted = accepted.borrow_mut();
+                    url::Url::parse(&url)
+                        .ok()
+                        .and_then(|target| accepted.iter().rposition(|u| *u == target))
+                        .is_some_and(|at| {
+                            accepted.drain(..=at);
+                            !accepted.is_empty()
+                        })
+                };
                 let blocked_redirect = redirected.as_bool() && canceled.as_bool();
-                if blocked_redirect {
+                if blocked_redirect && !superseded {
                     report_blocked(Outcome::Failed {
                         url: url.clone(),
                         message: "The browser blocked a redirect for this navigation.".into(),
@@ -316,6 +359,7 @@ mod engine {
                     id,
                     url,
                     blocked_redirect,
+                    superseded,
                 });
             }
             Ok(())
@@ -325,6 +369,8 @@ mod engine {
             .map_err(|e| e.to_string())?;
         let mut observation = Observation {
             browser,
+            requests,
+            latest: latest.clone(),
             starting: token,
             completed: None,
             process_failed: None,
@@ -342,7 +388,8 @@ mod engine {
             }
             let latest = latest.borrow();
             let latest = latest.as_ref();
-            if latest.is_some_and(|last| last.id != id || last.blocked_redirect) {
+            if latest.is_some_and(|last| last.id != id || last.blocked_redirect || last.superseded)
+            {
                 return Ok(());
             }
             let mut source = Default::default();

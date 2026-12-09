@@ -463,11 +463,15 @@ impl WebViewSession {
         };
         let address = assets::navigation_url(&address);
         if headers.is_empty() {
-            return self.webview.load_url(&address);
+            self.webview.load_url(&address)?;
+        } else {
+            let headers = browser_headers(headers)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+            self.webview.load_url_with_headers(&address, headers)?;
         }
-        let headers = browser_headers(headers)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-        self.webview.load_url_with_headers(&address, headers)
+        #[cfg(target_os = "windows")]
+        self._load.requested(&address);
+        Ok(())
     }
 
     pub fn load_html(&self, html: &str) -> wry::Result<()> {
