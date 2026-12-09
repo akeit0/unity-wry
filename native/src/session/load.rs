@@ -347,7 +347,12 @@ mod engine {
                 if let Some(active) = self.latest.borrow_mut().as_mut() {
                     active.superseded = true;
                 }
-                self.requests.borrow_mut().push_back(target);
+                // WebView2 can coalesce consecutive requests for the same URL. Keep
+                // a separate entry when another destination intervenes (C, B, C).
+                let mut requests = self.requests.borrow_mut();
+                if requests.back() != Some(&target) {
+                    requests.push_back(target);
+                }
             }
         }
     }
@@ -386,7 +391,7 @@ mod engine {
                     let mut accepted = accepted.borrow_mut();
                     url::Url::parse(&url)
                         .ok()
-                        .and_then(|target| accepted.iter().rposition(|u| *u == target))
+                        .and_then(|target| accepted.iter().position(|u| *u == target))
                         .is_some_and(|at| {
                             accepted.drain(..=at);
                             !accepted.is_empty()

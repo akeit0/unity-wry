@@ -147,6 +147,70 @@ namespace UnityWry.Tests
             catch (System.InvalidOperationException) when (stopped.IsCancellationRequested) { }
         }
 
+        [UnityTest, Explicit("Requires WebView2 and the native browser plugin.")]
+        [UnityPlatform(RuntimePlatform.WindowsEditor)]
+        public IEnumerator RepeatedNavigationTargetSettlesOnlyTheLastDocument()
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(Application.temporaryCachePath, System.Guid.NewGuid().ToString("N")));
+            try
+            {
+                string Page(string name)
+                {
+                    string path = Path.Combine(directory.FullName, name + ".html");
+                    File.WriteAllText(path, "<title>" + name + "</title><script>window.marks=[];unity.on('mark',v=>marks.push(v))</script>");
+                    return path;
+                }
+                var a = Page("A");
+                var b = Page("B");
+                var c = Page("C");
+                using var session = WebViewSession.Open(a, new RectInt(0, 0, 160, 100));
+                yield return WaitFor(() => !session.IsLoading, "initial page", session.Poll);
+                var failures = new System.Collections.Generic.List<string>();
+                session.LoadFailed += e => failures.Add(e.Url);
+
+                foreach (var targets in new[] { new[] { c, b, c }, new[] { b, b }, new[] { c, c, b, c }, new[] { b, c, b, b } })
+                {
+                    string expected = Path.GetFileNameWithoutExtension(targets[targets.Length - 1]);
+                    for (int i = 0; i < targets.Length; i++)
+                    {
+                        Assert.IsTrue(session.Navigate(targets[i]));
+                        Assert.IsTrue(session.Messages.Send("mark", i.ToString()));
+                    }
+                    var result = session.EvalAsync<string>("document.title+'|'+marks.join(',')");
+                    yield return WaitFor(() => result.IsCompleted, "final page and message", session.Poll);
+                    CollectionAssert.IsEmpty(failures);
+                    Assert.AreEqual(expected + "|" + (targets.Length - 1), result.GetAwaiter().GetResult());
+                }
+
+                var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                using var stopped = new System.Threading.CancellationTokenSource();
+                var serving = RejectTls(listener, stopped.Token);
+                try
+                {
+                    string bad = "https://127.0.0.1:" + ((System.Net.IPEndPoint)listener.LocalEndpoint).Port + "/unavailable";
+                    Assert.IsTrue(session.Navigate(bad));
+                    Assert.IsTrue(session.Navigate(c));
+                    Assert.IsTrue(session.Navigate(bad));
+                    var result = session.EvalAsync<string>("document.title");
+                    yield return WaitFor(() => result.IsCompleted, "last navigation failure", session.Poll);
+                    CollectionAssert.AreEqual(new[] { bad }, failures);
+                    Assert.IsTrue(result.IsFaulted);
+                    Assert.AreEqual(bad, session.LastLoadError?.Url);
+                    Assert.IsFalse(session.IsLoading);
+                    Assert.IsTrue(session.Navigate(a));
+                    var recovery = session.EvalAsync<string>("document.title");
+                    yield return WaitFor(() => recovery.IsCompleted, "recovery after repeated URL", session.Poll);
+                    Assert.AreEqual("A", recovery.GetAwaiter().GetResult());
+                    CollectionAssert.AreEqual(new[] { bad }, failures);
+                }
+                finally { stopped.Cancel(); listener.Stop(); }
+                yield return WaitFor(() => serving.IsCompleted, "test server shutdown");
+                serving.GetAwaiter().GetResult();
+            }
+            finally { directory.Delete(true); }
+        }
+
         [UnityTest, Explicit("Requires a desktop Editor and the native browser plugin.")]
         [UnityPlatform(RuntimePlatform.WindowsEditor, RuntimePlatform.OSXEditor)]
         public IEnumerator BlockedRedirectSettlesTheDocumentAndAllowsRecovery()
